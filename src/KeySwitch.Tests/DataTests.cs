@@ -132,21 +132,77 @@ public class DataTests
         var paths = new AppPaths(temp.Path);
         var logger = new AppLogger(paths, safeMode: true);
         var settings = new AppSettings { UndoThresholdToSuppress = 3 };
-        var store = new LearningStore(paths, logger, settings);
-        store.Load();
+        using (var store = new LearningStore(paths, logger, settings))
+        {
+            store.Load();
 
-        store.RecordUndo("ghbdtn", LayoutCatalog.EnUsId, LayoutCatalog.RuRuId);
-        store.RecordUndo("ghbdtn", LayoutCatalog.EnUsId, LayoutCatalog.RuRuId);
-        Assert.Equal(2, store.GetUndoCount("ghbdtn", LayoutCatalog.EnUsId, LayoutCatalog.RuRuId));
-        Assert.False(store.IsSuppressed("ghbdtn", LayoutCatalog.EnUsId, LayoutCatalog.RuRuId));
+            store.RecordUndo("ghbdtn", LayoutCatalog.EnUsId, LayoutCatalog.RuRuId);
+            store.RecordUndo("ghbdtn", LayoutCatalog.EnUsId, LayoutCatalog.RuRuId);
+            Assert.Equal(2, store.GetUndoCount("ghbdtn", LayoutCatalog.EnUsId, LayoutCatalog.RuRuId));
+            Assert.False(store.IsSuppressed("ghbdtn", LayoutCatalog.EnUsId, LayoutCatalog.RuRuId));
 
-        store.RecordUndo("ghbdtn", LayoutCatalog.EnUsId, LayoutCatalog.RuRuId);
-        Assert.True(store.IsSuppressed("ghbdtn", LayoutCatalog.EnUsId, LayoutCatalog.RuRuId));
+            store.RecordUndo("ghbdtn", LayoutCatalog.EnUsId, LayoutCatalog.RuRuId);
+            Assert.True(store.IsSuppressed("ghbdtn", LayoutCatalog.EnUsId, LayoutCatalog.RuRuId));
+            Assert.False(File.Exists(paths.LearningFile));
+        }
 
-        var reloaded = new LearningStore(paths, logger, settings);
+        using var reloaded = new LearningStore(paths, logger, settings);
         reloaded.Load();
         Assert.True(reloaded.IsSuppressed("ghbdtn", LayoutCatalog.EnUsId, LayoutCatalog.RuRuId));
         Assert.Equal(3, reloaded.GetUndoCount("ghbdtn", LayoutCatalog.EnUsId, LayoutCatalog.RuRuId));
+    }
+
+    [Fact]
+    public async Task LearningStore_SavesAcceptedAndUndoneWordsAfterDelay()
+    {
+        using var temp = new TempDir();
+        var paths = new AppPaths(temp.Path);
+        var logger = new AppLogger(paths, safeMode: true);
+        var settings = new AppSettings();
+        using var store = new LearningStore(paths, logger, settings);
+        const string en = LayoutCatalog.EnUsId;
+        const string ru = LayoutCatalog.RuRuId;
+
+        store.RecordAccepted("ghbdtn", en, ru);
+        store.RecordAccepted("ghbdtn", en, ru);
+        store.RecordUndo("ghbdtn", en, ru);
+        Assert.False(File.Exists(paths.LearningFile));
+
+        var deadline = Environment.TickCount64 + 10_000;
+        while (!File.Exists(paths.LearningFile) && Environment.TickCount64 < deadline)
+            await Task.Delay(50);
+
+        using var reloaded = new LearningStore(paths, logger, settings);
+        reloaded.Load();
+        Assert.Equal(2, reloaded.TotalAccepted);
+        Assert.Equal(1, reloaded.GetUndoCount("ghbdtn", en, ru));
+    }
+
+    [Fact]
+    public void TypoDictionary_ReloadAppliesSavedAdditionsAndRemovalsToExistingCorrector()
+    {
+        using var temp = new TempDir();
+        var paths = new AppPaths(temp.Path);
+        var logger = new AppLogger(paths, safeMode: true);
+        var editor = new TypoDictionary(paths, logger);
+        const string oldRule = "xkeyswich";
+        const string newRule = "xkeyswitc";
+        editor.SetEntry("en", oldRule, "xkeyswitch");
+        editor.Save();
+
+        var active = new TypoDictionary(paths, logger);
+        var corrector = new TypoCorrector(active);
+        Assert.True(corrector.TryProcess(oldRule, out _));
+        Assert.False(corrector.TryProcess(newRule, out _));
+
+        Assert.True(editor.RemoveEntry("en", oldRule));
+        editor.SetEntry("en", newRule, "xkeyswitch");
+        editor.Save();
+        active.Reload();
+
+        Assert.False(corrector.TryProcess(oldRule, out _));
+        Assert.True(corrector.TryProcess(newRule, out var corrected));
+        Assert.Equal("xkeyswitch", corrected);
     }
 
     [Fact]
@@ -156,16 +212,18 @@ public class DataTests
         var paths = new AppPaths(temp.Path);
         var logger = new AppLogger(paths, safeMode: true);
         var settings = new AppSettings();
-        var store = new LearningStore(paths, logger, settings);
         const string en = LayoutCatalog.EnUsId;
         const string ru = LayoutCatalog.RuRuId;
 
-        store.RecordAccepted("ghbdtn", en, ru);
-        Assert.False(store.TryGetManualCorrection("ghbdtn", en, ru, out _));
-        Assert.False(store.RecordManualCorrection("ghbdtn vbh", "привет мир", en, ru));
-        Assert.True(store.RecordManualCorrection("ghbdtn", "привет", en, ru));
+        using (var initial = new LearningStore(paths, logger, settings))
+        {
+            initial.RecordAccepted("ghbdtn", en, ru);
+            Assert.False(initial.TryGetManualCorrection("ghbdtn", en, ru, out _));
+            Assert.False(initial.RecordManualCorrection("ghbdtn vbh", "привет мир", en, ru));
+            Assert.True(initial.RecordManualCorrection("ghbdtn", "привет", en, ru));
+        }
 
-        store = new LearningStore(paths, logger, settings);
+        using var store = new LearningStore(paths, logger, settings);
         store.Load();
         Assert.True(store.TryGetManualCorrection("Ghbdtn", en, ru, out var titleCase));
         Assert.Equal("Привет", titleCase);
@@ -186,11 +244,13 @@ public class DataTests
         var appSettings = new AppSettings();
         const string en = LayoutCatalog.EnUsId;
         const string ru = LayoutCatalog.RuRuId;
-        var store = new LearningStore(paths, logger, appSettings);
-        Assert.True(store.RecordManualCorrection("пфьу", "game", ru, en));
-        Assert.True(store.RecordManualCorrection("game", "пфьу", en, ru));
+        using (var initial = new LearningStore(paths, logger, appSettings))
+        {
+            Assert.True(initial.RecordManualCorrection("пфьу", "game", ru, en));
+            Assert.True(initial.RecordManualCorrection("game", "пфьу", en, ru));
+        }
 
-        store = new LearningStore(paths, logger, appSettings);
+        using var store = new LearningStore(paths, logger, appSettings);
         store.Load();
         var settings = TestEnvironment.DefaultSettings();
         var resources = new TestLanguageResources(["привет"], ["game"]);
@@ -214,7 +274,7 @@ public class DataTests
         using var temp = new TempDir();
         var paths = new AppPaths(temp.Path);
         var logger = new AppLogger(paths, safeMode: true);
-        var store = new LearningStore(paths, logger, new AppSettings());
+        using var store = new LearningStore(paths, logger, new AppSettings());
         var settings = new DetectionSettings { ConfidenceThreshold = 100 };
         var engine = new CorrectionEngine(TestEnvironment.CreateDetector(settings), settings, store,
             new ExceptionStore(paths, logger, null), new PostProcessorPipeline(Array.Empty<IPostProcessor>()));
@@ -272,7 +332,7 @@ public class DataTests
         var paths = new AppPaths(temp.Path);
         var logger = new AppLogger(paths, safeMode: true);
         var exceptions = new ExceptionStore(paths, logger, null);
-        var store = new LearningStore(paths, logger, new AppSettings(), exceptions);
+        using var store = new LearningStore(paths, logger, new AppSettings(), exceptions);
         var settings = new DetectionSettings { ConfidenceThreshold = 100 };
         var engine = new CorrectionEngine(TestEnvironment.CreateDetector(settings), settings, store,
             exceptions, new PostProcessorPipeline(Array.Empty<IPostProcessor>()));

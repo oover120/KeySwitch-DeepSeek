@@ -32,7 +32,6 @@ public sealed class AppHost : IDisposable
     private readonly YoDictionary _yo;
     private readonly DeferredLanguageProvider _languageProvider;
     private readonly LayoutDetector _detector;
-    private readonly CorrectionEngine _engine;
     private readonly KeyboardHook _hook;
     private readonly InputSender _sender;
     private readonly LayoutSwitcher _layouts;
@@ -86,7 +85,7 @@ public sealed class AppHost : IDisposable
             new ToggleablePostProcessor(new YoFixer(_yo), () => _settings.YoFixEnabled),
         };
 
-        _engine = new CorrectionEngine(
+        var engine = new CorrectionEngine(
             _detector,
             detectionSettings,
             new SettingsAwareLearningStore(_learning, _settings),
@@ -114,7 +113,7 @@ public sealed class AppHost : IDisposable
         _autoSwitch = new AutoSwitchService(
             _settings,
             _store,
-            _engine,
+            engine,
             _executor,
             _hook,
             _sender,
@@ -335,7 +334,7 @@ public sealed class AppHost : IDisposable
         try
         {
             _sound.SetVolume(_settings.SoundVolume);
-            _engine.ClearUndo();
+            _typos.Reload();
             _autoSwitch.Reconfigure();
             ThemeManager.Apply(_settings.Theme);
             _autostart.Apply();
@@ -421,6 +420,8 @@ public sealed class AppHost : IDisposable
 
         // ClipboardHelper сам владеет STA-потоком и завершается вместе с процессом,
         // отдельного Dispose у него нет.
+
+        _learning.Dispose();
 
         try
         {

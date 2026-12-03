@@ -86,6 +86,8 @@ public sealed class AutoSwitchService : IDisposable
 
     private readonly AppSettings _settings;
     private readonly SettingsStore _store;
+    // Сериализует доступ к двигателю из KeyProcessor, PlanExecutor и UI.
+    private readonly object _engineGate = new();
     private readonly CorrectionEngine _engine;
     private readonly PlanExecutor _executor;
     private readonly KeyboardHook _hook;
@@ -102,7 +104,7 @@ public sealed class AutoSwitchService : IDisposable
 
     private readonly Hotkey? _pauseHotkey = Hotkey.TryParse(PauseHotkeySpec);
     private readonly Timer _singleShiftTimer;
-    private Hotkey? _manualHotkey;
+    private volatile Hotkey? _manualHotkey;
 
     private long _shiftDownAt;
     private bool _shiftHadOtherKey;
@@ -157,6 +159,7 @@ public sealed class AutoSwitchService : IDisposable
 
         _manualHotkey = Hotkey.TryParse(settings.ManualConvertHotkey);
         _singleShiftTimer = new Timer(_ => OnSingleShiftTimeout(), null, Timeout.Infinite, Timeout.Infinite);
+        ApplyDetectionSettings();
 
         _worker = new Thread(WorkerLoop)
         {
@@ -164,8 +167,6 @@ public sealed class AutoSwitchService : IDisposable
             Name = "KeySwitch.KeyProcessor"
         };
         _worker.Start();
-
-        ApplyDetectionSettings();
     }
 
     /// <summary>Автопереключение включено пользователем.</summary>
@@ -214,11 +215,15 @@ public sealed class AutoSwitchService : IDisposable
     /// <summary>Перечитать настройки после «Сохранить» в окне настроек.</summary>
     public void Reconfigure()
     {
-        _manualHotkey = Hotkey.TryParse(_settings.ManualConvertHotkey);
-        ApplyDetectionSettings();
+        lock (_engineGate)
+        {
+            _manualHotkey = Hotkey.TryParse(_settings.ManualConvertHotkey);
+            ApplyDetectionSettings();
+            _engine.ClearUndo();
 
-        if (!_settings.Enabled)
-            ResetState();
+            if (!_settings.Enabled)
+                ResetState();
+        }
 
         StateChanged?.Invoke(this, EventArgs.Empty);
     }
@@ -226,8 +231,12 @@ public sealed class AutoSwitchService : IDisposable
     /// <summary>Включить/выключить автопереключение (трей и Ctrl+Alt+P). Сохраняет настройки.</summary>
     public void ToggleEnabled()
     {
-        _settings.Enabled = !_settings.Enabled;
-        ResetState();
+        lock (_engineGate)
+        {
+            _settings.Enabled = !_settings.Enabled;
+            ResetState();
+        }
+
         try
         {
             _store.Save();
@@ -247,9 +256,9 @@ public sealed class AutoSwitchService : IDisposable
         if (_executor.IsBusy)
             return;
 
-        IntPtr window = _tracker.Get().Handle;
-        string layoutId = ResolveLayoutId();
-        _executor.ExecuteExclusive(() => ConvertSelectionCore(window, layoutId));
+        var info = _tracker.Get();
+        string layoutId = ResolveLayoutId(info);
+        _executor.ExecuteExclusive(() => ConvertSelectionCore(info.Handle, layoutId));
     }
 
     // ------------------------------------------------------------ хук
@@ -290,8 +299,8 @@ public sealed class AutoSwitchService : IDisposable
                     return;
                 }
 
-                if (_manualHotkey is not null &&
-                    _manualHotkey.Matches(e.VirtualKey, e.Ctrl, e.Alt, e.Shift, e.Win))
+                if (_manualHotkey is { } manualHotkey &&
+                    manualHotkey.Matches(e.VirtualKey, e.Ctrl, e.Alt, e.Shift, e.Win))
                 {
                     e.Handled = true;
                     Enqueue(KeyWorkItem.Hotkey(KeyWorkKind.ManualHotkey));
@@ -337,7 +346,8 @@ public sealed class AutoSwitchService : IDisposable
             {
                 try
                 {
-                    ProcessKey(item);
+                    lock (_engineGate)
+                        ProcessKey(item);
                 }
                 catch (Exception ex)
                 {
@@ -716,8 +726,7 @@ public sealed class AutoSwitchService : IDisposable
             {
                 // Выделения нет — конвертируем последнее слово (Pause-путь).
                 _clipboard.RestoreAll(snapshot);
-                var manual = _engine.ConvertManually();
-                if (manual.Plan is { } plan)
+                if (BuildManualConversionPlan(null, layoutId) is { } plan)
                 {
                     _executor.ExecutePlanNow(plan, window);
                     PlayFixSound();
@@ -726,7 +735,7 @@ public sealed class AutoSwitchService : IDisposable
                 return;
             }
 
-            var selectionPlan = _engine.ConvertSelection(text, layoutId);
+            var selectionPlan = BuildManualConversionPlan(text, layoutId);
             if (selectionPlan is null)
             {
                 _clipboard.RestoreAll(snapshot);
@@ -752,10 +761,25 @@ public sealed class AutoSwitchService : IDisposable
             _logger.Error("Ошибка конвертации выделения", ex);
             _clipboard.RestoreAll(snapshot);
         }
-        finally
+    }
+
+    private CorrectionPlan? BuildManualConversionPlan(string? selection, string layoutId)
+    {
+        lock (_engineGate)
         {
-            // Undo для конвертации выделения не поддерживается: выделение уже заменено.
-            _engine.ClearUndo();
+            try
+            {
+                return selection is null
+                    ? _engine.ConvertManually().Plan
+                    : _engine.ConvertSelection(selection, layoutId);
+            }
+            finally
+            {
+                // Сбрасываем Undo до освобождения блокировки, пока обработчик клавиш
+                // не создал новый план исправления.
+                _engine.ClearUndo();
+                _hasPendingWord = !_engine.Buffer.IsEmpty;
+            }
         }
     }
 
@@ -844,8 +868,6 @@ public sealed class AutoSwitchService : IDisposable
 
         return LayoutCatalog.EnUsId;
     }
-
-    private string ResolveLayoutId() => ResolveLayoutId(_tracker.Get());
 
     private void SwitchLayoutNow(IntPtr window)
     {

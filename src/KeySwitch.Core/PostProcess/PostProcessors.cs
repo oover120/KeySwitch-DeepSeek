@@ -118,7 +118,14 @@ public sealed class YoFixer : IPostProcessor
         if (!_dictionary.TryGetYoWord(word.ToLowerInvariant(), out var yoWord) || yoWord.Length != word.Length)
             return false;
 
-        result = yoWord;
+        result = string.Create(yoWord.Length, (word, yoWord), static (buffer, state) =>
+        {
+            for (var i = 0; i < buffer.Length; i++)
+            {
+                var letter = state.yoWord[i];
+                buffer[i] = char.IsUpper(state.word[i]) ? char.ToUpperInvariant(letter) : char.ToLowerInvariant(letter);
+            }
+        });
         return !string.Equals(result, word, StringComparison.Ordinal);
     }
 }
@@ -141,12 +148,17 @@ public sealed class PostProcessorPipeline
 
     public bool TryProcess(string word, out string result, out string processorId)
     {
-        foreach (var processor in _processors)
+        if (!string.IsNullOrEmpty(word))
         {
-            if (processor.TryProcess(word, out result))
+            var (core, tail) = WordText.SplitTrailingPunctuation(word);
+            foreach (var processor in _processors)
             {
-                processorId = processor.Id;
-                return true;
+                if (processor.TryProcess(core, out var processed))
+                {
+                    result = tail.Length == 0 ? processed : processed + tail;
+                    processorId = processor.Id;
+                    return true;
+                }
             }
         }
 
@@ -157,20 +169,23 @@ public sealed class PostProcessorPipeline
 
     public bool TryCorrectConvertedWord(string word, out string result)
     {
-        var (core, tail) = WordText.SplitTrailingPunctuation(word);
-        foreach (var processor in _processors)
+        if (!string.IsNullOrEmpty(word))
         {
-            if (processor.Id == "typo" && processor.TryProcess(core, out var replacement))
+            var (core, tail) = WordText.SplitTrailingPunctuation(word);
+            foreach (var processor in _processors)
             {
-                result = replacement + tail;
+                if (processor.Id == "typo" && processor.TryProcess(core, out var replacement))
+                {
+                    result = tail.Length == 0 ? replacement : replacement + tail;
+                    return true;
+                }
+            }
+
+            if (_missingLetterCorrector?.TryProcess(core, out var inferred) == true)
+            {
+                result = tail.Length == 0 ? inferred : inferred + tail;
                 return true;
             }
-        }
-
-        if (_missingLetterCorrector?.TryProcess(core, out var inferred) == true)
-        {
-            result = inferred + tail;
-            return true;
         }
 
         result = word;

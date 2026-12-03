@@ -21,8 +21,8 @@ public sealed class TypoDictionary : ITypoDictionary
     private readonly object _lock = new();
     private readonly AppPaths _paths;
     private readonly AppLogger _logger;
-    private readonly Dictionary<string, string> _ru = new(StringComparer.OrdinalIgnoreCase);
-    private readonly Dictionary<string, string> _en = new(StringComparer.OrdinalIgnoreCase);
+    private Dictionary<string, string> _ru = new(StringComparer.OrdinalIgnoreCase);
+    private Dictionary<string, string> _en = new(StringComparer.OrdinalIgnoreCase);
 
     public TypoDictionary(AppPaths paths, AppLogger logger)
     {
@@ -76,10 +76,18 @@ public sealed class TypoDictionary : ITypoDictionary
         EnsureDefaultFile(_paths.TyposRuFile, "typos-ru.txt", HeaderRu);
         EnsureDefaultFile(_paths.TyposEnFile, "typos-en.txt", HeaderEn);
 
-        LoadFile(_paths.TyposRuFile, _ru);
-        LoadFile(_paths.TyposEnFile, _en);
+        var ru = LoadFile(_paths.TyposRuFile);
+        var en = LoadFile(_paths.TyposEnFile);
+        int ruCount, enCount;
+        lock (_lock)
+        {
+            _ru = ru ?? _ru;
+            _en = en ?? _en;
+            ruCount = _ru.Count;
+            enCount = _en.Count;
+        }
 
-        _logger.Info($"Словарь опечаток: ru {_ru.Count}, en {_en.Count}.");
+        _logger.Info($"Словарь опечаток: ru {ruCount}, en {enCount}.");
     }
 
     public bool TryGetReplacement(string word, out string replacement)
@@ -111,29 +119,24 @@ public sealed class TypoDictionary : ITypoDictionary
     /// <summary>Добавляет/заменяет пару в памяти; для записи на диск вызови <see cref="Save"/>.</summary>
     public void SetEntry(string language, string wrong, string right)
     {
-        var (dictionary, _) = SelectLanguage(language);
-        if (dictionary is null)
-            return;
-
         var wrongNormalized = (wrong ?? string.Empty).Trim().ToLowerInvariant();
         var rightNormalized = (right ?? string.Empty).Trim();
         if (wrongNormalized.Length == 0 || rightNormalized.Length == 0)
             return;
 
         lock (_lock)
-            dictionary[wrongNormalized] = rightNormalized;
+        {
+            if (SelectLanguage(language) is { } dictionary)
+                dictionary[wrongNormalized] = rightNormalized;
+        }
     }
 
     /// <summary>Удаляет пару из памяти; для записи на диск вызови <see cref="Save"/>.</summary>
     public bool RemoveEntry(string language, string wrong)
     {
-        var (dictionary, _) = SelectLanguage(language);
-        if (dictionary is null)
-            return false;
-
         var wrongNormalized = (wrong ?? string.Empty).Trim().ToLowerInvariant();
         lock (_lock)
-            return dictionary.Remove(wrongNormalized);
+            return SelectLanguage(language)?.Remove(wrongNormalized) == true;
     }
 
     /// <summary>Записывает пользовательские файлы (атомарно, отсортированные пары).</summary>
@@ -169,12 +172,12 @@ public sealed class TypoDictionary : ITypoDictionary
         Reload();
     }
 
-    private (Dictionary<string, string>? Dictionary, string Language) SelectLanguage(string language) =>
+    private Dictionary<string, string>? SelectLanguage(string language) =>
         LanguageResources.NormalizeLanguage(language) switch
         {
-            LanguageResources.Russian => (_ru, LanguageResources.Russian),
-            LanguageResources.English => (_en, LanguageResources.English),
-            _ => (null, string.Empty),
+            LanguageResources.Russian => _ru,
+            LanguageResources.English => _en,
+            _ => null,
         };
 
     private void EnsureDefaultFile(string path, string assetName, string header)
@@ -209,12 +212,9 @@ public sealed class TypoDictionary : ITypoDictionary
         }
     }
 
-    private void LoadFile(string path, Dictionary<string, string> target)
+    private Dictionary<string, string>? LoadFile(string path)
     {
-        target.Clear();
-        if (!File.Exists(path))
-            return;
-
+        var entries = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         try
         {
             foreach (var line in File.ReadLines(path, Encoding.UTF8))
@@ -232,13 +232,16 @@ public sealed class TypoDictionary : ITypoDictionary
                 if (wrong.Length == 0 || right.Length == 0)
                     continue;
 
-                target[wrong] = right;
+                entries[wrong] = right;
             }
+
+            return entries;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             LastError = ex.Message;
             _logger.Error($"Не удалось прочитать файл словаря опечаток {Path.GetFileName(path)}.", ex);
+            return null;
         }
     }
 

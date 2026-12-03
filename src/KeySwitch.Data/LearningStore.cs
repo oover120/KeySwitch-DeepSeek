@@ -37,13 +37,20 @@ internal sealed class LearningData
 /// По достижении порога слово подавляется и (если подключён <see cref="ExceptionStore"/>)
 /// добавляется в исключения. Ручные исправления запоминаются отдельно от автоматических.
 /// </summary>
-public sealed class LearningStore : ILearningStore
+public sealed class LearningStore : ILearningStore, IDisposable
 {
+    private const int SaveDelayMs = 2_000;
+
     private readonly object _lock = new();
+    private readonly object _saveLock = new();
     private readonly AppPaths _paths;
     private readonly AppLogger _logger;
     private readonly AppSettings _settings;
+    private readonly Timer _saveTimer;
     private Dictionary<string, WordLearningStats> _stats = new(StringComparer.OrdinalIgnoreCase);
+    private long _saveDueAt;
+    private bool _dirty;
+    private bool _disposed;
 
     public LearningStore(AppPaths paths, AppLogger logger, AppSettings settings, ExceptionStore? exceptions = null)
     {
@@ -51,6 +58,7 @@ public sealed class LearningStore : ILearningStore
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
         _settings = settings ?? throw new ArgumentNullException(nameof(settings));
         Exceptions = exceptions;
+        _saveTimer = new Timer(_ => SaveAfterDelay(), null, Timeout.Infinite, Timeout.Infinite);
     }
 
     /// <summary>Политика исключений: при подавлении слова оно добавляется туда автоматически.</summary>
@@ -76,21 +84,29 @@ public sealed class LearningStore : ILearningStore
 
     public void Load()
     {
-        _paths.EnsureCreated();
-
-        LearningData? data = null;
-        if (File.Exists(_paths.LearningFile))
-        {
-            data = JsonFile.TryRead<LearningData>(_paths.LearningFile, out var error);
-            if (data is null)
-            {
-                var bad = JsonFile.Quarantine(_paths.LearningFile);
-                _logger.Warn($"Файл обучения повреждён ({error}), переименован в {Path.GetFileName(bad)}.");
-            }
-        }
-
+        lock (_saveLock)
         lock (_lock)
         {
+            if (_disposed)
+                return;
+
+            // Повторная загрузка не должна затереть ещё не записанные изменения.
+            SaveCore();
+            if (_dirty)
+                return;
+
+            _paths.EnsureCreated();
+            LearningData? data = null;
+            if (File.Exists(_paths.LearningFile))
+            {
+                data = JsonFile.TryRead<LearningData>(_paths.LearningFile, out var error);
+                if (data is null)
+                {
+                    var bad = JsonFile.Quarantine(_paths.LearningFile);
+                    _logger.Warn($"Файл обучения повреждён ({error}), переименован в {Path.GetFileName(bad)}.");
+                }
+            }
+
             _stats = new Dictionary<string, WordLearningStats>(StringComparer.OrdinalIgnoreCase);
             if (data?.Words is not null)
             {
@@ -101,36 +117,96 @@ public sealed class LearningStore : ILearningStore
                     _stats[pair.Key] = pair.Value;
                 }
             }
-        }
 
-        _logger.Info($"Обучение загружено: слов {_stats.Count}, отмен всего {TotalUndos}.");
+            _logger.Info($"Обучение загружено: слов {_stats.Count}, отмен всего {TotalUndos}.");
+        }
     }
 
     public void Save()
     {
+        lock (_saveLock)
+        {
+            if (!_disposed)
+                SaveCore(force: true);
+        }
+    }
+
+    private void SaveAfterDelay()
+    {
+        lock (_saveLock)
+        {
+            if (!_disposed)
+                SaveCore(respectDelay: true);
+        }
+    }
+
+    // Вызывается под _lock. Повторные изменения сдвигают срок фоновой записи.
+    private void ScheduleSave()
+    {
+        _dirty = true;
+        _saveDueAt = Environment.TickCount64 + SaveDelayMs;
+        _saveTimer.Change(SaveDelayMs, Timeout.Infinite);
+    }
+
+    // _saveLock сериализует записи в общий временный файл. Сериализация и запись
+    // снимка идут без _lock, чтобы обработчик клавиш мог обновлять статистику.
+    private void SaveCore(bool force = false, bool respectDelay = false)
+    {
+        LearningData snapshot;
         lock (_lock)
         {
-            try
+            if (!_dirty && !force)
+                return;
+
+            // Уже поставленный в очередь вызов таймера мог пережить его перенос.
+            var remaining = _saveDueAt - Environment.TickCount64;
+            if (respectDelay && remaining > 0)
             {
-                JsonFile.Write(_paths.LearningFile, new LearningData { Words = _stats });
+                _saveTimer.Change(remaining, Timeout.Infinite);
+                return;
             }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+
+            snapshot = new LearningData { Words = CloneStats() };
+            _dirty = false;
+        }
+
+        try
+        {
+            JsonFile.Write(_paths.LearningFile, snapshot);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            lock (_lock)
+                _dirty = true;
+            _logger.Error("Не удалось сохранить файл обучения.", ex);
+        }
+    }
+
+    public void Dispose()
+    {
+        lock (_saveLock)
+        {
+            lock (_lock)
             {
-                _logger.Error("Не удалось сохранить файл обучения.", ex);
+                if (_disposed)
+                    return;
+
+                _disposed = true;
+                _saveTimer.Dispose();
             }
+
+            SaveCore();
         }
     }
 
     public IReadOnlyDictionary<string, WordLearningStats> Snapshot()
     {
         lock (_lock)
-        {
-            return _stats.ToDictionary(
-                pair => pair.Key,
-                pair => pair.Value.Clone(),
-                StringComparer.OrdinalIgnoreCase);
-        }
+            return CloneStats();
     }
+
+    private Dictionary<string, WordLearningStats> CloneStats() =>
+        _stats.ToDictionary(pair => pair.Key, pair => pair.Value.Clone(), StringComparer.OrdinalIgnoreCase);
 
     public int GetUndoCount(string word, string sourceLayoutId, string targetLayoutId)
     {
@@ -167,6 +243,9 @@ public sealed class LearningStore : ILearningStore
 
         lock (_lock)
         {
+            if (_disposed)
+                return;
+
             if (!_stats.TryGetValue(key, out var stats))
             {
                 stats = new WordLearningStats();
@@ -185,6 +264,8 @@ public sealed class LearningStore : ILearningStore
                     LanguageResources.NormalizeLanguage(sourceLayoutId),
                     LanguageResources.NormalizeLanguage(targetLayoutId));
             }
+
+            ScheduleSave();
         }
 
         if (suppress)
@@ -194,8 +275,6 @@ public sealed class LearningStore : ILearningStore
             if (Exceptions is not null && direction is not null)
                 Exceptions.AddWord(word!, direction, fromLearning: true);
         }
-
-        Save();
     }
 
     public bool RecordManualCorrection(string original, string corrected, string sourceLayoutId, string targetLayoutId)
@@ -203,8 +282,7 @@ public sealed class LearningStore : ILearningStore
         if (!_settings.LearningEnabled || !IsLearnablePair(original, corrected, sourceLayoutId, targetLayoutId))
             return false;
 
-        RecordAcceptedWord(original, sourceLayoutId, targetLayoutId, WordText.Normalize(corrected));
-        return true;
+        return RecordAcceptedWord(original, sourceLayoutId, targetLayoutId, WordText.Normalize(corrected));
     }
 
     public bool TryGetManualCorrection(string word, string sourceLayoutId, string targetLayoutId, out string replacement)
@@ -269,14 +347,17 @@ public sealed class LearningStore : ILearningStore
                !corrected.Any(char.IsWhiteSpace);
     }
 
-    private void RecordAcceptedWord(string word, string sourceLayoutId, string targetLayoutId, string? confirmed = null)
+    private bool RecordAcceptedWord(string word, string sourceLayoutId, string targetLayoutId, string? confirmed = null)
     {
         var key = MakeKey(word, sourceLayoutId, targetLayoutId);
         if (key is null)
-            return;
+            return false;
 
         lock (_lock)
         {
+            if (_disposed)
+                return false;
+
             if (!_stats.TryGetValue(key, out var stats))
             {
                 stats = new WordLearningStats();
@@ -290,8 +371,9 @@ public sealed class LearningStore : ILearningStore
                 stats.Suppressed = false;
             }
             stats.LastSeen = DateTime.Now;
+            ScheduleSave();
         }
 
-        Save();
+        return true;
     }
 }

@@ -98,7 +98,12 @@ public class PostProcessTests
 
     [Theory]
     [InlineData("зеленый", "зелёный")]
+    [InlineData("Зеленый", "Зелёный")]
+    [InlineData("ЗЕЛЕНЫЙ", "ЗЕЛЁНЫЙ")]
+    [InlineData("зелеНый", "зелёНый")]
+    [InlineData("зелЕный", "зелЁный")]
     [InlineData("ежик", "ёжик")]
+    [InlineData("Ежик", "Ёжик")]
     public void YoFixer_ReplacesKnownWords(string word, string expected)
     {
         var dictionary = new FakeYoDictionary();
@@ -243,6 +248,55 @@ public class PostProcessTests
         Assert.True(pipeline.TryProcess("ПРивет", out var result, out var id));
         Assert.Equal("Привет", result);
         Assert.Equal("caps", id);
+    }
+
+    [Theory]
+    [InlineData("ПРивет!", "Привет!", "caps")]
+    [InlineData("ПРивет...", "Привет...", "caps")]
+    [InlineData("тоесть,", "то есть,", "typo")]
+    [InlineData("Teh.", "The.", "typo")]
+    [InlineData("зеленый,", "зелёный,", "yo")]
+    [InlineData("ЗЕЛЕНЫЙ!", "ЗЕЛЁНЫЙ!", "yo")]
+    public void RealPipeline_PreservesTrailingPunctuation(string word, string expected, string expectedId)
+    {
+        var typos = new FakeTypoDictionary();
+        typos.Map["тоесть"] = "то есть";
+        typos.Map["teh"] = "the";
+        var yo = new FakeYoDictionary();
+        yo.Map["зеленый"] = "зелёный";
+
+        var pipeline = new PostProcessorPipeline(new IPostProcessor[]
+        {
+            new CapsFixer(),
+            new TypoCorrector(typos),
+            new YoFixer(yo),
+        });
+
+        Assert.True(pipeline.TryProcess(word, out var result, out var id));
+        Assert.Equal(expected, result);
+        Assert.Equal(expectedId, id);
+    }
+
+    [Theory]
+    [InlineData("...")]
+    [InlineData("!!!")]
+    [InlineData("")]
+    public void RealPipeline_OnlyPunctuationOrEmpty_ReturnsFalse(string word)
+    {
+        var typos = new FakeTypoDictionary();
+        typos.Map["тоесть"] = "то есть";
+        var yo = new FakeYoDictionary();
+        yo.Map["зеленый"] = "зелёный";
+        var pipeline = new PostProcessorPipeline(new IPostProcessor[]
+        {
+            new CapsFixer(),
+            new TypoCorrector(typos),
+            new YoFixer(yo),
+        });
+
+        Assert.False(pipeline.TryProcess(word, out var result, out var id));
+        Assert.Equal(word, result);
+        Assert.Equal(string.Empty, id);
     }
 
     private sealed class FakeProcessor : IPostProcessor

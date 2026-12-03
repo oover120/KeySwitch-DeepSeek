@@ -535,6 +535,36 @@ public class CorrectionEngineTests
     }
 
     [Fact]
+    public void PostProcess_TypoWithTrailingPunctuation_PreservesPunctuation()
+    {
+        var typos = new FakeTypoDictionary();
+        typos.Map["teh"] = "the";
+        var engine = CreateEngine(postProcessors: new PostProcessorPipeline(new IPostProcessor[] { new TypoCorrector(typos) }));
+        Type(engine, "teh,", LayoutCatalog.EnUsId);
+
+        var plan = Assert.IsType<CorrectionPlan>(engine.CompleteWord(' ', terminatorAlreadyTyped: true).Plan);
+
+        Assert.Equal(CorrectionKind.Typo, plan.Kind);
+        Assert.Equal("the,", plan.ReplacementText);
+        Assert.Equal(5, plan.DeleteCount);
+        Assert.Equal("the, ", plan.TextToType);
+    }
+
+    [Fact]
+    public void PostProcess_CapsWithTrailingPunctuation_PreservesPunctuation()
+    {
+        var engine = CreateEngine(postProcessors: new PostProcessorPipeline(new IPostProcessor[] { new CapsFixer() }));
+        Type(engine, "ПРивет,", LayoutCatalog.RuRuId);
+
+        var plan = Assert.IsType<CorrectionPlan>(engine.CompleteWord(' ', terminatorAlreadyTyped: true).Plan);
+
+        Assert.Equal(CorrectionKind.CapsFix, plan.Kind);
+        Assert.Equal("Привет,", plan.ReplacementText);
+        Assert.Equal(8, plan.DeleteCount);
+        Assert.Equal("Привет, ", plan.TextToType);
+    }
+
+    [Fact]
     public void Reset_ClearsBuffer()
     {
         var engine = CreateEngine();
