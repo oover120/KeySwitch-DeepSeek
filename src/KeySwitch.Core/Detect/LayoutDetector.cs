@@ -11,6 +11,9 @@ namespace KeySwitch.Core.Detect;
 public sealed class LayoutDetector
 {
     private const int MinDictionaryFrequencyRatio = 100;
+    private const int MinHighFrequencyConsonantRatio = 35;
+    private const int HighFrequencyConsonantTargetFloor = 25_000;
+    private const int MinRareFallbackTargetFrequency = 100_000;
     private const int MinLengthForNgramCoverage = 5;
     private const double NgramCoverageThresholdFactor = 0.2;
     private const double DictionaryContextFactor = 0.8;
@@ -67,10 +70,16 @@ public sealed class LayoutDetector
 
         var sourceScore = sourceScorer.Score(text);
         var (core, tail) = WordText.SplitTrailingPunctuation(text);
+        var canCompareRareFallback = sourceScore.InDictionary &&
+            sourceScore.Frequency == 1 &&
+            !HasNonInitialUppercase(core);
+        var canCompareConsonantSequence = sourceScore.InDictionary &&
+            source.Language == "en" && target.Language == "ru" &&
+            sourceScore.Frequency > 0 &&
+            IsEnglishConsonantSequence(core);
         if (sourceScore.InDictionary && (early || !_settings.UseFrequencyWeighting ||
             string.Equals(contextLanguage, source.Language, StringComparison.OrdinalIgnoreCase) ||
-            source.Language != "en" || target.Language != "ru" || sourceScore.Frequency <= 0 ||
-            !IsEnglishConsonantSequence(core)))
+            (!canCompareRareFallback && !canCompareConsonantSequence)))
         {
             return KeepSourceDictionaryWord(text, source, sourceScore);
         }
@@ -92,17 +101,34 @@ public sealed class LayoutDetector
         }
 
         var (candidateText, candidateScore, interpretation) = ChooseCandidate(fullText, fullScore, coreText, coreScore, tail);
+        var effectiveSourceTotal = sourceScore.Total;
         if (sourceScore.InDictionary)
         {
-            // Английский словарь содержит и сокращения. Для них сравниваем оценки,
-            // только если русское прочтение на два порядка чаще.
-            if (!candidateScore.InDictionary || candidateScore.Frequency < (long)sourceScore.Frequency * MinDictionaryFrequencyRatio)
-                return KeepSourceDictionaryWord(text, source, sourceScore);
+            var isRareFallbackMatch = canCompareRareFallback &&
+                candidateScore.InDictionary &&
+                candidateScore.Frequency >= MinRareFallbackTargetFrequency;
+            var isConsonantMatch = canCompareConsonantSequence &&
+                candidateScore.InDictionary &&
+                MeetsConsonantFrequencyRatio(sourceScore.Frequency, candidateScore.Frequency);
 
-            interpretation = "сравнение словарных вариантов";
+            if (isRareFallbackMatch)
+            {
+                // Не наблюдавшаяся в корпусах словарная форма (частота 1, например аббревиатура
+                // «yt»/«yb»/«ult» или «иге») не должна перевешивать сверхчастотное слово цели.
+                effectiveSourceTotal -= _settings.DictionaryBonus;
+                interpretation = "сравнение с редкой словарной формой";
+            }
+            else if (isConsonantMatch)
+            {
+                interpretation = "сравнение словарных вариантов";
+            }
+            else
+            {
+                return KeepSourceDictionaryWord(text, source, sourceScore);
+            }
         }
 
-        var delta = candidateScore.Total - sourceScore.Total;
+        var delta = candidateScore.Total - effectiveSourceTotal;
 
         var threshold = _settings.ConfidenceThreshold;
         if (!candidateScore.InDictionary)
@@ -146,10 +172,10 @@ public sealed class LayoutDetector
 
         var confidence = Sigmoid(delta - threshold);
         var reason = $"{interpretation}: Δ={delta:F2} (порог {threshold:F2}), " +
-                     $"A={sourceScore.Total:F2}, B={candidateScore.Total:F2}";
+                     $"A={effectiveSourceTotal:F2}, B={candidateScore.Total:F2}";
 
         return new DetectionResult(delta >= threshold, confidence, source.Id, target.Id, text, candidateText, reason,
-            sourceScore.Total, candidateScore.Total, sourceScore.InDictionary, candidateScore.InDictionary);
+            effectiveSourceTotal, candidateScore.Total, sourceScore.InDictionary, candidateScore.InDictionary);
     }
 
     internal string? GetKnownLanguage(string text)
@@ -188,8 +214,18 @@ public sealed class LayoutDetector
                targetCoverage.Quadgrams - sourceCoverage.Quadgrams >= 0.50;
     }
 
+    private static bool MeetsConsonantFrequencyRatio(int sourceFrequency, int candidateFrequency)
+    {
+        var minRatio = candidateFrequency >= HighFrequencyConsonantTargetFloor
+            ? MinHighFrequencyConsonantRatio
+            : MinDictionaryFrequencyRatio;
+        return candidateFrequency >= (long)sourceFrequency * minRatio;
+    }
+
+    private static bool HasNonInitialUppercase(string core) => core.Skip(1).Any(char.IsUpper);
+
     private static bool IsEnglishConsonantSequence(string core)
-        => core.All(WordText.IsLatinLetter) && !core.Skip(1).Any(char.IsUpper)
+        => core.All(WordText.IsLatinLetter) && !HasNonInitialUppercase(core)
             && core.AsSpan().IndexOfAny("aeiouyAEIOUY") < 0;
 
     private static DetectionResult KeepSourceDictionaryWord(string text, LayoutTable source, WordScore score)

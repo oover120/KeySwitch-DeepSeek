@@ -398,8 +398,23 @@ public class DataTests
     [InlineData("pfievtk,", null)]
     [InlineData("ckf;tyyjq", "слаженной")]
     [InlineData("[kt,", "хлеб")]
+    [InlineData("yt", "не")]
+    [InlineData("YT", null)]
+    [InlineData("lf", "да")]
+    [InlineData("LF", null)]
+    [InlineData("ult", "где")]
+    [InlineData("ULT", null)]
+    [InlineData("nen", "тут")]
+    [InlineData("yb", "ни")]
+    [InlineData("YB", null)]
+    [InlineData("ble", "иду")]
+    [InlineData("rj", "ко")]
+    [InlineData("RJ", null)]
+    [InlineData("NT", null)]
     [InlineData("GHB", null)]
     [InlineData("nth", null)]
+    [InlineData("lb", null)]
+    [InlineData("dj", null)]
     [InlineData("hello", null)]
     [InlineData("example.com", null)]
     [InlineData("readme.txt", null)]
@@ -507,6 +522,81 @@ public class DataTests
         CompleteInput(engine, "сегодня", LayoutCatalog.RuRuId);
         CompleteInput(engine, "открыли", LayoutCatalog.RuRuId);
         Assert.Null(CompleteInput(engine, "GitHub", LayoutCatalog.EnUsId).Plan);
+    }
+
+    [Fact]
+    public void CompleteWord_ConvertsHiTypedInRussianLayoutEvenInRussianContext()
+    {
+        var resources = Assert.IsType<LanguageResources>(SharedAssets.Value);
+        Assert.True(resources.IsLoaded);
+
+        using var temp = new TempDir();
+        var paths = new AppPaths(temp.Path);
+        var logger = new AppLogger(paths, safeMode: true);
+        var exceptions = new ExceptionStore(paths, logger, resources);
+        var settings = new DetectionSettings();
+        var engine = new CorrectionEngine(new LayoutDetector(resources, LayoutPairRegistry.CreateDefault(), settings),
+            settings, NullLearningStore.Instance, exceptions,
+            new PostProcessorPipeline(Array.Empty<IPostProcessor>()));
+
+        CompleteInput(engine, "отвертка", LayoutCatalog.RuRuId);
+        CompleteInput(engine, "ку", LayoutCatalog.RuRuId);
+        CompleteInput(engine, "ку", LayoutCatalog.RuRuId);
+
+        var result = CompleteInput(engine, "рш", LayoutCatalog.RuRuId);
+        var plan = Assert.IsType<CorrectionPlan>(result.Plan);
+        Assert.Equal("hi", plan.ReplacementText);
+        Assert.Equal(LayoutCatalog.EnUsId, plan.TargetLayoutId);
+    }
+
+    [Theory]
+    [InlineData("рш", "hi")]
+    [InlineData("сфе", "cat")]
+    [InlineData("аше", "fit")]
+    [InlineData("иге", "but")]
+    [InlineData("вшу", "die")]
+    [InlineData("шт", "in")]
+    [InlineData("уфе", null)]
+    [InlineData("русл", null)]
+    public void CompleteWord_RuToEn_ResolvesSubtitleNoiseAndRareCollisions(string text, string? expected)
+    {
+        var resources = Assert.IsType<LanguageResources>(SharedAssets.Value);
+        Assert.True(resources.IsLoaded);
+
+        using var temp = new TempDir();
+        var paths = new AppPaths(temp.Path);
+        var logger = new AppLogger(paths, safeMode: true);
+        var exceptions = new ExceptionStore(paths, logger, resources);
+        var settings = new DetectionSettings();
+        var engine = new CorrectionEngine(new LayoutDetector(resources, LayoutPairRegistry.CreateDefault(), settings),
+            settings, NullLearningStore.Instance, exceptions,
+            new PostProcessorPipeline(Array.Empty<IPostProcessor>()));
+
+        var result = CompleteInput(engine, text, LayoutCatalog.RuRuId);
+        if (expected is null)
+        {
+            Assert.Null(result.Plan);
+            return;
+        }
+
+        var plan = Assert.IsType<CorrectionPlan>(result.Plan);
+        Assert.Equal(CorrectionKind.LayoutSwitch, plan.Kind);
+        Assert.Equal(expected, plan.ReplacementText);
+        Assert.Equal(LayoutCatalog.EnUsId, plan.TargetLayoutId);
+    }
+
+    [Fact]
+    public void CompleteWord_KeepsRareRussianAbbreviationInRussianContext()
+    {
+        var resources = Assert.IsType<LanguageResources>(SharedAssets.Value);
+        var settings = new DetectionSettings();
+        var engine = new CorrectionEngine(new LayoutDetector(resources, LayoutPairRegistry.CreateDefault(), settings),
+            settings, NullLearningStore.Instance, NullExceptionPolicy.Instance,
+            new PostProcessorPipeline(Array.Empty<IPostProcessor>()));
+
+        CompleteInput(engine, "нужно", LayoutCatalog.RuRuId);
+        CompleteInput(engine, "десять", LayoutCatalog.RuRuId);
+        Assert.Null(CompleteInput(engine, "шт", LayoutCatalog.RuRuId).Plan);
     }
 
     private static EngineResult CompleteInput(CorrectionEngine engine, string text, string layoutId, char terminator = ' ')

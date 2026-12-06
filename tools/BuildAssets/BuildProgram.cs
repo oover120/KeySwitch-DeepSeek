@@ -132,7 +132,7 @@ internal static class BuildProgram
     private static void BuildWords(SourceCache cache, BuildOptions options, IReadOnlyDictionary<Language, CorpusAnalysis> corpus)
     {
         Log("== словари ==");
-        WordListResult? russian = null;
+        var results = new Dictionary<Language, WordListResult>();
 
         foreach (var language in new[] { Language.English, Language.Russian })
         {
@@ -140,7 +140,7 @@ internal static class BuildProgram
             var prefix = language == Language.Russian ? "ru_RU" : "en_US";
             var limit = language == Language.English ? Math.Min(options.MaxWords, EnglishWordLimit) : options.MaxWords;
 
-            var result = WordListBuilder.Build(
+            results[language] = WordListBuilder.Build(
                 language,
                 cache.PathFor(prefix + ".dic"),
                 cache.PathFor(prefix + ".aff"),
@@ -148,18 +148,20 @@ internal static class BuildProgram
                 corpus[language].WordCounts,
                 limit,
                 Log);
-
-            var path = Path.Combine(options.OutputDirectory, $"words-{code}.txt.gz");
-            WordListBuilder.WriteWordList(path, result.Selected);
-            Log($"{code}: words-{code}.txt.gz — {result.Selected.Count:N0} слов, {SourceCache.FormatSize(new FileInfo(path).Length)}.");
-
-            if (language == Language.Russian)
-                russian = result;
         }
 
-        if (russian is null)
-            return;
+        WordListBuilder.PruneCrossLayoutNoise(Language.English, results[Language.English], results[Language.Russian], Log);
+        WordListBuilder.PruneCrossLayoutNoise(Language.Russian, results[Language.Russian], results[Language.English], Log);
 
+        foreach (var language in new[] { Language.English, Language.Russian })
+        {
+            var code = language.Code();
+            var path = Path.Combine(options.OutputDirectory, $"words-{code}.txt.gz");
+            WordListBuilder.WriteWordList(path, results[language].Selected);
+            Log($"{code}: words-{code}.txt.gz — {results[language].Selected.Count:N0} слов, {SourceCache.FormatSize(new FileInfo(path).Length)}.");
+        }
+
+        var russian = results[Language.Russian];
         var pairs = WordListBuilder.BuildYoPairs(russian, Language.Russian, options.MaxYoPairs, Log);
         var yoPath = Path.Combine(options.OutputDirectory, "yo-ru.txt.gz");
         WordListBuilder.WriteYoPairs(yoPath, pairs);

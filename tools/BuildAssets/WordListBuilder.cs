@@ -1,5 +1,6 @@
 using System.IO.Compression;
 using System.Text;
+using KeySwitch.Core.Layout;
 
 namespace KeySwitch.BuildAssets;
 
@@ -167,10 +168,6 @@ internal static class WordListBuilder
 
         long CorpusCount(string word) => corpusWordCounts.TryGetValue(word, out var count) ? count : 0;
 
-        // Уровень 0 — слова из частотного списка: у них настоящие счётчики.
-        foreach (var pair in frequencies)
-            Offer(pair.Key, pair.Value, TierFrequencyList, fromDictionary: false);
-
         // Леммы с флагами раскрываем в порядке убывания наблюдаемой частоты: при переполнении
         // бюджета редкие леммы остаются только базовой формой (компромисс против взрыва экспандера).
         var orderedEntries = entries
@@ -230,13 +227,32 @@ internal static class WordListBuilder
             }
         }
 
+        // Слова из частотного списка (OpenSubtitles), отсутствующие в Hunspell:
+        // для русского отсекаем неподтверждённые корпусом Tatoeba последовательности
+        // одних согласных — это субтитровый OCR/кодировочный мусор вроде «рш» («hi»),
+        // «дл», «бш», «лш», «врн», «щрн», который мешает автопереключению.
+        var skippedNoise = 0;
+        foreach (var pair in frequencies)
+        {
+            if (dictionaryForms.Contains(pair.Key))
+                continue;
+
+            if (language == Language.Russian && !HasRussianVowel(pair.Key) && CorpusCount(pair.Key) < 2)
+            {
+                skippedNoise++;
+                continue;
+            }
+
+            Offer(pair.Key, pair.Value, TierFrequencyList, fromDictionary: false);
+        }
+
         var tierCounts = new int[4];
         foreach (var candidate in vocabulary.Values)
             tierCounts[candidate.Tier]++;
 
         log($"{language.Code()}: кандидатов {vocabulary.Count:N0} (частотный список {tierCounts[TierFrequencyList]:N0}, "
             + $"корпус {tierCounts[TierCorpus]:N0}, леммы {tierCounts[TierLemma]:N0}, словоформы {tierCounts[TierForm]:N0}); "
-            + $"словоформ из словаря {dictionaryForms.Count:N0}, развёрнуто {expandedForms:N0}.");
+            + $"словоформ из словаря {dictionaryForms.Count:N0}, развёрнуто {expandedForms:N0}, отсечено шума {skippedNoise:N0}.");
 
         // Отбор: уровень → частота ↓ → правдоподобность окончания ↓ → алфавит. Так в лимит сначала
         // попадают реальные частотные слова и встреченные в корпусе формы, затем все леммы,
@@ -401,6 +417,79 @@ internal static class WordListBuilder
 
         foreach (var pair in pairs.OrderBy(pair => pair.Key, StringComparer.Ordinal))
             writer.Write(pair.Key + "\t" + pair.Value + "\n");
+    }
+
+    /// <summary>
+    /// Убирает из итогового списка слова-призраки из сырого частотного списка OpenSubtitles
+    /// (отсутствующие в Hunspell и не подтверждённые Tatoeba), которые в другой раскладке дают
+    /// популярное словарное слово другого языка (например, «сфе»→«cat», «аше»→«fit»,
+    /// «nen»→«тут», «ble»→«иду»). Английские последовательности одних согласных вроде «lf»/«ghb»
+    /// сохраняются, чтобы аббревиатуры в ВЕРХНЕМ регистре («LF», «GHB») оставались нетронутыми.
+    /// </summary>
+    public static int PruneCrossLayoutNoise(
+        Language language,
+        WordListResult target,
+        WordListResult opposite,
+        Action<string> log)
+    {
+        var sourceTable = language == Language.Russian ? LayoutCatalog.RuRu : LayoutCatalog.EnUs;
+        var oppositeTable = language == Language.Russian ? LayoutCatalog.EnUs : LayoutCatalog.RuRu;
+        const long MinOppositeFrequency = 15_000;
+        const long MinFrequencyRatio = 75;
+
+        var toRemove = new List<string>();
+        foreach (var pair in target.Selected)
+        {
+            var word = pair.Key;
+            if (word.Length < 2 || word.Length > 4)
+                continue;
+            if (target.DictionaryForms.Contains(word))
+                continue;
+            if (target.CorpusFrequencies.TryGetValue(word, out var corpusCount) && corpusCount >= 2)
+                continue;
+            if (language == Language.English && !HasEnglishVowel(word))
+                continue;
+
+            var converted = LayoutConverter.Convert(word, sourceTable, oppositeTable);
+            if (!opposite.DictionaryForms.Contains(converted))
+                continue;
+            if (!opposite.Selected.TryGetValue(converted, out var oppositeFreq))
+                continue;
+            if (oppositeFreq < MinOppositeFrequency || oppositeFreq < pair.Value * MinFrequencyRatio)
+                continue;
+
+            toRemove.Add(word);
+        }
+
+        foreach (var word in toRemove)
+            target.Selected.Remove(word);
+
+        if (toRemove.Count > 0)
+            log($"{language.Code()}: удалено межраскладочного шума {toRemove.Count} ({string.Join(", ", toRemove)}).");
+
+        return toRemove.Count;
+    }
+
+    private static bool HasEnglishVowel(string word)
+    {
+        foreach (var ch in word)
+        {
+            if (ch is 'a' or 'e' or 'i' or 'o' or 'u' or 'y')
+                return true;
+        }
+
+        return false;
+    }
+
+    private static bool HasRussianVowel(string word)
+    {
+        foreach (var ch in word)
+        {
+            if (ch is 'а' or 'е' or 'ё' or 'и' or 'о' or 'у' or 'ы' or 'э' or 'ю' or 'я')
+                return true;
+        }
+
+        return false;
     }
 
     private static Dictionary<string, long> ReadFrequencyList(string path)
