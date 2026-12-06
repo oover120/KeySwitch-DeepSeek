@@ -259,7 +259,10 @@ public sealed class ExceptionStore : IExceptionPolicy
                 return WordVerdict.NotAWord;
         }
 
-        if (letters < 2 || core.Length < 2)
+        // Одиночная чистая буква («z» → «я», «b» → «и») проверяется узким правилом детектора:
+        // не режем её как TooShort, но всё равно прогоняем через пользовательские и обученные блокировки.
+        var isSinglePureLetter = letters == 1 && core.Length == 1 && (word?.Length ?? 0) == 1;
+        if (!isSinglePureLetter && (letters < 2 || core.Length < 2))
             return WordVerdict.TooShort;
 
         if (hasLatin && hasCyrillic)

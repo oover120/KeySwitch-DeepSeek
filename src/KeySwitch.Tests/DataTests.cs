@@ -599,6 +599,69 @@ public class DataTests
         Assert.Null(CompleteInput(engine, "шт", LayoutCatalog.RuRuId).Plan);
     }
 
+    [Theory]
+    [InlineData("z", "я", LayoutCatalog.EnUsId, LayoutCatalog.RuRuId)]
+    [InlineData("b", "и", LayoutCatalog.EnUsId, LayoutCatalog.RuRuId)]
+    [InlineData("d", "в", LayoutCatalog.EnUsId, LayoutCatalog.RuRuId)]
+    [InlineData("c", "с", LayoutCatalog.EnUsId, LayoutCatalog.RuRuId)]
+    [InlineData("a", null, LayoutCatalog.EnUsId, LayoutCatalog.RuRuId)]
+    [InlineData("i", null, LayoutCatalog.EnUsId, LayoutCatalog.RuRuId)]
+    [InlineData("ф", "a", LayoutCatalog.RuRuId, LayoutCatalog.EnUsId)]
+    [InlineData("ш", "i", LayoutCatalog.RuRuId, LayoutCatalog.EnUsId)]
+    [InlineData("я", null, LayoutCatalog.RuRuId, LayoutCatalog.EnUsId)]
+    public void CompleteWord_SingleLetter_WorksWithRealExceptionStore(
+        string text, string? expected, string sourceLayoutId, string targetLayoutId)
+    {
+        var resources = Assert.IsType<LanguageResources>(SharedAssets.Value);
+        Assert.True(resources.IsLoaded);
+
+        using var temp = new TempDir();
+        var paths = new AppPaths(temp.Path);
+        var logger = new AppLogger(paths, safeMode: true);
+        var exceptions = new ExceptionStore(paths, logger, resources);
+        var settings = new DetectionSettings();
+        var engine = new CorrectionEngine(new LayoutDetector(resources, LayoutPairRegistry.CreateDefault(), settings),
+            settings, NullLearningStore.Instance, exceptions,
+            new PostProcessorPipeline(Array.Empty<IPostProcessor>()));
+
+        var result = CompleteInput(engine, text, sourceLayoutId);
+        if (expected is null)
+        {
+            Assert.Null(result.Plan);
+            return;
+        }
+
+        var plan = Assert.IsType<CorrectionPlan>(result.Plan);
+        Assert.Equal(expected, plan.ReplacementText);
+        Assert.Equal(targetLayoutId, plan.TargetLayoutId);
+    }
+
+    [Fact]
+    public void CompleteWord_SingleLetter_RespectsRussianAndEnglishContext()
+    {
+        var resources = Assert.IsType<LanguageResources>(SharedAssets.Value);
+        using var temp = new TempDir();
+        var paths = new AppPaths(temp.Path);
+        var logger = new AppLogger(paths, safeMode: true);
+        var exceptions = new ExceptionStore(paths, logger, resources);
+        var settings = new DetectionSettings();
+        var engine = new CorrectionEngine(new LayoutDetector(resources, LayoutPairRegistry.CreateDefault(), settings),
+            settings, NullLearningStore.Instance, exceptions,
+            new PostProcessorPipeline(Array.Empty<IPostProcessor>()));
+
+        // В русском контексте «z» превращается в «я» («я пишу что z маг»).
+        CompleteInput(engine, "пишу", LayoutCatalog.RuRuId);
+        CompleteInput(engine, "что", LayoutCatalog.RuRuId);
+        var inRussian = Assert.IsType<CorrectionPlan>(CompleteInput(engine, "z", LayoutCatalog.EnUsId).Plan);
+        Assert.Equal("я", inRussian.ReplacementText);
+        Assert.Equal(LayoutCatalog.RuRuId, inRussian.TargetLayoutId);
+
+        // В английском контексте одиночная латинская буква остаётся как набрана («choose option z»).
+        CompleteInput(engine, "choose", LayoutCatalog.EnUsId);
+        CompleteInput(engine, "option", LayoutCatalog.EnUsId);
+        Assert.Null(CompleteInput(engine, "z", LayoutCatalog.EnUsId).Plan);
+    }
+
     private static EngineResult CompleteInput(CorrectionEngine engine, string text, string layoutId, char terminator = ' ')
     {
         AppendInput(engine, text, layoutId);

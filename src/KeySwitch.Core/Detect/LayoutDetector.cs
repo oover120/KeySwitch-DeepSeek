@@ -59,7 +59,7 @@ public sealed class LayoutDetector
     {
         var letterCount = CountLetters(text);
         if (letterCount == 1)
-            return DecideSingleLetter(text, source, target);
+            return DecideSingleLetter(text, source, target, contextLanguage);
         if (letterCount < _settings.MinWordLength)
             return DetectionResult.Keep(text, source.Id, "слово слишком короткое");
 
@@ -277,10 +277,13 @@ public sealed class LayoutDetector
     /// не является однобуквенным словом своего языка, а результат конвертации — однобуквенное
     /// слово целевого. Так «b» превращается в «и», а «a» и «i» остаются как набраны.
     /// </summary>
-    private DetectionResult DecideSingleLetter(string text, LayoutTable source, LayoutTable target)
+    private DetectionResult DecideSingleLetter(string text, LayoutTable source, LayoutTable target, string? contextLanguage)
     {
         if (text.Length != 1 || !char.IsLetter(text[0]))
             return DetectionResult.Keep(text, source.Id, "слово слишком короткое");
+
+        if (string.Equals(contextLanguage, source.Language, StringComparison.OrdinalIgnoreCase))
+            return DetectionResult.Keep(text, source.Id, "одиночная буква в контексте исходного языка");
 
         var letter = char.ToLowerInvariant(text[0]);
         if (IsOneLetterWord(source.Language, letter))
