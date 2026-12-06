@@ -342,8 +342,10 @@ public sealed class LearningStore : ILearningStore, IDisposable
         var (targetCore, _) = WordText.SplitTrailingPunctuation(corrected);
         Func<char, bool> sourceLetter = source.Language == "ru" ? WordText.IsCyrillicLetter : WordText.IsLatinLetter;
         Func<char, bool> targetLetter = target.Language == "ru" ? WordText.IsCyrillicLetter : WordText.IsLatinLetter;
-        return original.Any(sourceLetter) && original.All(ch => sourceLetter(ch) || WordText.IsAmbiguousPunctuation(ch)) &&
-               targetCore.Any(targetLetter) && targetCore.All(ch => targetLetter(ch) || ch is '\'' or '’' or '-') &&
+        return original.Any(sourceLetter) &&
+               original.All(ch => sourceLetter(ch) || char.IsDigit(ch) || WordText.IsAmbiguousPunctuation(ch)) &&
+               targetCore.Any(targetLetter) &&
+               targetCore.All(ch => targetLetter(ch) || char.IsDigit(ch) || ch is '\'' or '’' or '-') &&
                !corrected.Any(char.IsWhiteSpace);
     }
 

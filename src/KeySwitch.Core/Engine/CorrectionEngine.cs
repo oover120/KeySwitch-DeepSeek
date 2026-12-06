@@ -407,7 +407,7 @@ public sealed class CorrectionEngine
             var verdict = _exceptions.CheckWord(text, source.Id, target.Id);
             var hasLearned = _learning.TryGetManualCorrection(text, source.Id, target.Id, out learned);
             if (verdict != WordVerdict.Allow &&
-                !(hasLearned && verdict is WordVerdict.BlockedByLearning or WordVerdict.TooFrequent or WordVerdict.TooShort))
+                !(hasLearned && verdict is WordVerdict.BlockedByLearning or WordVerdict.TooFrequent or WordVerdict.TooShort or WordVerdict.NotAWord))
             {
                 reason = $"пропущено политикой исключений ({verdict})";
                 return null;

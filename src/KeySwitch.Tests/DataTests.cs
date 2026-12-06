@@ -675,6 +675,55 @@ public class DataTests
         Assert.Null(CompleteInput(engine, "tot", LayoutCatalog.EnUsId).Plan);
     }
 
+    [Fact]
+    public void LearningStore_LearnsAndAppliesAlphanumericWordsLikeMp3AfterManualConversion()
+    {
+        var resources = Assert.IsType<LanguageResources>(SharedAssets.Value);
+        using var temp = new TempDir();
+        var paths = new AppPaths(temp.Path);
+        var logger = new AppLogger(paths, safeMode: true);
+        var appSettings = new AppSettings();
+        var exceptions = new ExceptionStore(paths, logger, resources);
+        var settings = new DetectionSettings();
+        const string ru = LayoutCatalog.RuRuId;
+        const string en = LayoutCatalog.EnUsId;
+
+        using (var learning = new LearningStore(paths, logger, appSettings, exceptions))
+        {
+            var engine = new CorrectionEngine(new LayoutDetector(resources, LayoutPairRegistry.CreateDefault(), settings),
+                settings, learning, exceptions, new PostProcessorPipeline(Array.Empty<IPostProcessor>()));
+
+            // До обучения слово с цифрой не переключается автоматически (защита от кодов/ID).
+            Assert.Null(CompleteInput(engine, "ьз3", ru).Plan);
+
+            // Пользователь переводит «ьз3» → «mp3» двойным Shift — правило запоминается.
+            var forced = Assert.IsType<CorrectionPlan>(engine.ForceConvert().Plan);
+            Assert.Equal("mp3", forced.ReplacementText);
+            Assert.Equal(en, forced.TargetLayoutId);
+
+            // Теперь «ьз3» и «ЬЗ3» исправляются автоматически.
+            var learned = Assert.IsType<CorrectionPlan>(CompleteInput(engine, "ьз3", ru).Plan);
+            Assert.Equal("mp3", learned.ReplacementText);
+            Assert.Equal(en, learned.TargetLayoutId);
+
+            var learnedUpper = Assert.IsType<CorrectionPlan>(CompleteInput(engine, "ЬЗ3", ru).Plan);
+            Assert.Equal("MP3", learnedUpper.ReplacementText);
+            Assert.Equal(en, learnedUpper.TargetLayoutId);
+
+            // Чистые цифры без букв не обучаются.
+            Assert.False(learning.RecordManualCorrection("123", "123", ru, en));
+        }
+
+        // После перезапуска обученное правило «ьз3» → «mp3» продолжает работать.
+        using var reloaded = new LearningStore(paths, logger, appSettings, exceptions);
+        reloaded.Load();
+        var restartedEngine = new CorrectionEngine(new LayoutDetector(resources, LayoutPairRegistry.CreateDefault(), settings),
+            settings, reloaded, exceptions, new PostProcessorPipeline(Array.Empty<IPostProcessor>()));
+        var afterRestart = Assert.IsType<CorrectionPlan>(CompleteInput(restartedEngine, "ьз3", ru).Plan);
+        Assert.Equal("mp3", afterRestart.ReplacementText);
+        Assert.Equal(en, afterRestart.TargetLayoutId);
+    }
+
     private static EngineResult CompleteInput(CorrectionEngine engine, string text, string layoutId, char terminator = ' ')
     {
         AppendInput(engine, text, layoutId);
