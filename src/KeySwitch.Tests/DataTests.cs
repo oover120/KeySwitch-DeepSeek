@@ -410,6 +410,11 @@ public class DataTests
     [InlineData("ble", "иду")]
     [InlineData("rj", "ко")]
     [InlineData("RJ", null)]
+    [InlineData("ye", "ну")]
+    [InlineData("YE", null)]
+    [InlineData("tot", "еще")]
+    [InlineData("TOT", null)]
+    [InlineData("herb", null)]
     [InlineData("NT", null)]
     [InlineData("GHB", null)]
     [InlineData("nth", null)]
@@ -660,6 +665,14 @@ public class DataTests
         CompleteInput(engine, "choose", LayoutCatalog.EnUsId);
         CompleteInput(engine, "option", LayoutCatalog.EnUsId);
         Assert.Null(CompleteInput(engine, "z", LayoutCatalog.EnUsId).Plan);
+
+        // И редкие английские слова вроде «ye»/«tot» в английском контексте тоже сохраняются.
+        CompleteInput(engine, "very", LayoutCatalog.EnUsId);
+        CompleteInput(engine, "old", LayoutCatalog.EnUsId);
+        Assert.Null(CompleteInput(engine, "ye", LayoutCatalog.EnUsId).Plan);
+        CompleteInput(engine, "little", LayoutCatalog.EnUsId);
+        CompleteInput(engine, "cute", LayoutCatalog.EnUsId);
+        Assert.Null(CompleteInput(engine, "tot", LayoutCatalog.EnUsId).Plan);
     }
 
     private static EngineResult CompleteInput(CorrectionEngine engine, string text, string layoutId, char terminator = ' ')

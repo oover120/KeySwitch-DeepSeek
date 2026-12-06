@@ -13,6 +13,8 @@ public sealed class LayoutDetector
     private const int MinDictionaryFrequencyRatio = 100;
     private const int MinHighFrequencyConsonantRatio = 35;
     private const int HighFrequencyConsonantTargetFloor = 25_000;
+    private const int DominantRussianTargetFrequency = 250_000;
+    private const int MinDominantRussianRatio = 35;
     private const int MinRareFallbackTargetFrequency = 100_000;
     private const int MinLengthForNgramCoverage = 5;
     private const double NgramCoverageThresholdFactor = 0.2;
@@ -77,9 +79,13 @@ public sealed class LayoutDetector
             source.Language == "en" && target.Language == "ru" &&
             sourceScore.Frequency > 0 &&
             IsEnglishConsonantSequence(core);
+        var canCompareDominantRussian = sourceScore.InDictionary &&
+            source.Language == "en" && target.Language == "ru" &&
+            sourceScore.Frequency > 0 &&
+            !HasNonInitialUppercase(core);
         if (sourceScore.InDictionary && (early || !_settings.UseFrequencyWeighting ||
             string.Equals(contextLanguage, source.Language, StringComparison.OrdinalIgnoreCase) ||
-            (!canCompareRareFallback && !canCompareConsonantSequence)))
+            (!canCompareRareFallback && !canCompareConsonantSequence && !canCompareDominantRussian)))
         {
             return KeepSourceDictionaryWord(text, source, sourceScore);
         }
@@ -110,6 +116,10 @@ public sealed class LayoutDetector
             var isConsonantMatch = canCompareConsonantSequence &&
                 candidateScore.InDictionary &&
                 MeetsConsonantFrequencyRatio(sourceScore.Frequency, candidateScore.Frequency);
+            var isDominantRussianMatch = canCompareDominantRussian &&
+                candidateScore.InDictionary &&
+                candidateScore.Frequency >= DominantRussianTargetFrequency &&
+                candidateScore.Frequency >= (long)sourceScore.Frequency * MinDominantRussianRatio;
 
             if (isRareFallbackMatch)
             {
@@ -121,6 +131,13 @@ public sealed class LayoutDetector
             else if (isConsonantMatch)
             {
                 interpretation = "сравнение словарных вариантов";
+            }
+            else if (isDominantRussianMatch)
+            {
+                // Редкое/архаичное английское слово («ye», «tot») против сверхчастотного русского
+                // («ну», «еще»): вне английского контекста отдаём приоритет русскому слову.
+                effectiveSourceTotal -= _settings.DictionaryBonus;
+                interpretation = "сравнение с высокочастотным русским словом";
             }
             else
             {

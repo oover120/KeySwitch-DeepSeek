@@ -61,7 +61,7 @@ The interface is available in **Russian and English** — Settings → General �
 
 ## Installation
 
-1. Download `KeySwitchDeepSeek-1.2.17-setup.exe` from [Releases](../../releases/latest) and run
+1. Download `KeySwitchDeepSeek-1.2.18-setup.exe` from [Releases](../../releases/latest) and run
    it. No administrator rights: the app installs into `%LOCALAPPDATA%\Programs\KeySwitchDeepSeek`,
    adds a Start menu shortcut, an "Apps & features" entry and a proper uninstaller. No .NET
    install needed — the build is self-contained.
@@ -156,7 +156,7 @@ dotnet test src\KeySwitch.Tests -c Release # 501 tests
 The installer is built from `installer\KeySwitchDeepSeek.iss` (Inno Setup 6.3+, per-user install):
 
 ```powershell
-& "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe" /DMyAppVersion=1.2.17 installer\KeySwitchDeepSeek.iss
+& "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe" /DMyAppVersion=1.2.18 installer\KeySwitchDeepSeek.iss
 ```
 
 ## Repository structure
