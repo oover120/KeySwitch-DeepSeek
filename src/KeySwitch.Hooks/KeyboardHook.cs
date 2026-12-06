@@ -16,22 +16,32 @@ public sealed class KeyboardHook : IDisposable
     private readonly object _gate = new();
     private readonly ManualResetEventSlim _started = new(false);
     private readonly NativeMethods.LowLevelKeyboardProc _proc;
+    private readonly NativeMethods.LowLevelMouseProc _mouseProc;
 
     private Thread? _thread;
     private uint _threadId;
     private IntPtr _hook;
+    private IntPtr _mouseHook;
     private volatile bool _running;
     private Exception? _startError;
     private bool _disposed;
 
     public KeyboardHook()
     {
-        // Делегат хранится в поле: если его соберёт GC, произойдёт падение в нативном коде.
+        // Делегаты хранятся в полях: если их соберёт GC, произойдёт падение в нативном коде.
         _proc = HookCallback;
+        _mouseProc = MouseHookCallback;
     }
 
     /// <summary>Событие клавиатуры. Подписчик обязан работать быстро и не блокировать поток хука.</summary>
     public event EventHandler<KeyboardHookEventArgs>? KeyEvent;
+
+    /// <summary>
+    /// Нажатие кнопки мыши (левая, правая, средняя, X-кнопки). Подписчик обязан работать быстро:
+    /// событие приходит синхронно из WH_MOUSE_LL на том же потоке, что и клавиатурный хук,
+    /// поэтому порядок кликов и нажатий клавиш сохраняется.
+    /// </summary>
+    public event EventHandler? MouseButtonDown;
 
     /// <summary>
     /// Порог предупреждения о медленном колбэке. Windows снимает низкоуровневый хук,
@@ -114,6 +124,9 @@ public sealed class KeyboardHook : IDisposable
                 IntPtr ownHook = Interlocked.Exchange(ref _hook, IntPtr.Zero);
                 if (ownHook != IntPtr.Zero)
                     NativeMethods.UnhookWindowsHookEx(ownHook);
+                IntPtr ownMouseHook = Interlocked.Exchange(ref _mouseHook, IntPtr.Zero);
+                if (ownMouseHook != IntPtr.Zero)
+                    NativeMethods.UnhookWindowsHookEx(ownMouseHook);
                 NativeMethods.PostThreadMessage(_threadId, NativeMethods.WM_QUIT, IntPtr.Zero, IntPtr.Zero);
                 return;
             }
@@ -132,6 +145,9 @@ public sealed class KeyboardHook : IDisposable
                 IntPtr hook = Interlocked.Exchange(ref _hook, IntPtr.Zero);
                 if (hook != IntPtr.Zero)
                     NativeMethods.UnhookWindowsHookEx(hook);
+                IntPtr mouseHook = Interlocked.Exchange(ref _mouseHook, IntPtr.Zero);
+                if (mouseHook != IntPtr.Zero)
+                    NativeMethods.UnhookWindowsHookEx(mouseHook);
 
                 NativeMethods.PostThreadMessage(_threadId, NativeMethods.WM_QUIT, IntPtr.Zero, IntPtr.Zero);
                 thread.Join(1000);
@@ -175,13 +191,24 @@ public sealed class KeyboardHook : IDisposable
             // из Stop() может потеряться и поток повиснет в GetMessage.
             NativeMethods.PeekMessage(out _, IntPtr.Zero, 0, 0, NativeMethods.PM_NOREMOVE);
 
+            IntPtr module = NativeMethods.GetModuleHandle(null);
             _hook = NativeMethods.SetWindowsHookEx(
-                NativeMethods.WH_KEYBOARD_LL, _proc, NativeMethods.GetModuleHandle(null), 0);
+                NativeMethods.WH_KEYBOARD_LL, _proc, module, 0);
 
             if (_hook == IntPtr.Zero)
             {
                 int code = Marshal.GetLastWin32Error();
                 throw new Win32Exception(code, "SetWindowsHookEx(WH_KEYBOARD_LL) вернул NULL.");
+            }
+
+            // Хук мыши живёт в том же цикле сообщений: клик сбрасывает буфер слова,
+            // чтобы текст до клика не приклеивался к новому слову. Ошибка не фатальна.
+            _mouseHook = NativeMethods.SetWindowsHookEx(
+                NativeMethods.WH_MOUSE_LL, _mouseProc, module, 0);
+            if (_mouseHook == IntPtr.Zero)
+            {
+                int code = Marshal.GetLastWin32Error();
+                Diagnostics?.Invoke($"Не удалось установить хук мыши (WH_MOUSE_LL), код Win32: {code}");
             }
 
             _running = true;
@@ -209,6 +236,9 @@ public sealed class KeyboardHook : IDisposable
             IntPtr hook = Interlocked.Exchange(ref _hook, IntPtr.Zero);
             if (hook != IntPtr.Zero)
                 NativeMethods.UnhookWindowsHookEx(hook);
+            IntPtr mouseHook = Interlocked.Exchange(ref _mouseHook, IntPtr.Zero);
+            if (mouseHook != IntPtr.Zero)
+                NativeMethods.UnhookWindowsHookEx(mouseHook);
         }
     }
 
@@ -273,6 +303,37 @@ public sealed class KeyboardHook : IDisposable
     }
 
     /// <summary>
+    /// Фильтр сообщений WH_MOUSE_LL: сбрасываем буфер только на нажатие кнопок мыши
+    /// (движение курсора и колесо прокрутки не трогают каретку и игнорируются мгновенно).
+    /// </summary>
+    public static bool IsPointerResetMessage(uint message) => message is
+        NativeMethods.WM_LBUTTONDOWN or
+        NativeMethods.WM_RBUTTONDOWN or
+        NativeMethods.WM_MBUTTONDOWN or
+        NativeMethods.WM_XBUTTONDOWN;
+
+    private IntPtr MouseHookCallback(int nCode, IntPtr wParam, IntPtr lParam)
+    {
+        if (nCode < 0)
+            return NativeMethods.CallNextHookEx(IntPtr.Zero, nCode, wParam, lParam);
+
+        uint message = unchecked((uint)wParam.ToInt64());
+        if (!IsPointerResetMessage(message))
+            return NativeMethods.CallNextHookEx(IntPtr.Zero, nCode, wParam, lParam);
+
+        try
+        {
+            MouseButtonDown?.Invoke(this, EventArgs.Empty);
+        }
+        catch (Exception ex)
+        {
+            LastError = ex;
+        }
+
+        return NativeMethods.CallNextHookEx(IntPtr.Zero, nCode, wParam, lParam);
+    }
+
+    /// <summary>
     /// Время работы колбэка хука. Windows снимает низкоуровневый хук, если колбэк
     /// не уложился в таймаут (~1 с), поэтому медленный колбэк — это потеря автопереключения.
     /// </summary>
@@ -299,8 +360,8 @@ public sealed class KeyboardHook : IDisposable
                    IsDown(NativeMethods.VK_RMENU);
         bool win = IsDown(NativeMethods.VK_LWIN) || IsDown(NativeMethods.VK_RWIN);
 
-        // Младший бит GetAsyncKeyState(VK_CAPITAL) — тумблер CapsLock (наделён глобально).
-        bool capsLock = (NativeMethods.GetAsyncKeyState(NativeMethods.VK_CAPITAL) & 0x0001) != 0;
+        // Младший бит GetKeyState(VK_CAPITAL) — состояние тумблера CapsLock.
+        bool capsLock = (NativeMethods.GetKeyState(NativeMethods.VK_CAPITAL) & 0x0001) != 0;
 
         // Символ нажатия здесь НЕ вычисляется: GetGUIThreadInfo/ToUnicodeEx — это Win32,
         // а колбэк хука обязан вернуться за микросекунды. Символ разрешает KeyTextResolver

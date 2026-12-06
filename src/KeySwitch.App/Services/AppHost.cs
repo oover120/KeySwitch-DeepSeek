@@ -257,6 +257,7 @@ public sealed class AppHost : IDisposable
         try
         {
             _tracker.OnForegroundChanged(handle);
+            _autoSwitch.OnForegroundChanged(handle);
         }
         catch (Exception ex)
         {

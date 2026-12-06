@@ -58,6 +58,29 @@ public sealed class WindowInspector
     /// </summary>
     public static IntPtr GetForegroundHandle() => NativeMethods.GetForegroundWindow();
 
+    /// <summary>
+    /// HWND дочернего элемента с фокусом ввода внутри активного окна (или само окно,
+    /// если поток не раскрывает отдельный hwndFocus).
+    /// </summary>
+    public static IntPtr GetFocusHandle(IntPtr foreground)
+    {
+        if (foreground == IntPtr.Zero)
+            return IntPtr.Zero;
+
+        uint threadId = NativeMethods.GetWindowThreadProcessId(foreground, out _);
+        if (threadId == 0)
+            return foreground;
+
+        var info = new NativeMethods.GUITHREADINFO
+        {
+            cbSize = Marshal.SizeOf<NativeMethods.GUITHREADINFO>()
+        };
+
+        return NativeMethods.GetGUIThreadInfo(threadId, ref info) && info.hwndFocus != IntPtr.Zero
+            ? info.hwndFocus
+            : foreground;
+    }
+
     /// <summary>Пытается получить снимок окна переднего плана.</summary>
     public bool TryGetForeground(out ForegroundWindowInfo info)
     {

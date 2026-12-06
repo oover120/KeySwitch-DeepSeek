@@ -4,6 +4,7 @@ using KeySwitch.Core.Engine;
 using KeySwitch.Core.Input;
 using KeySwitch.Core.Layout;
 using KeySwitch.Core.PostProcess;
+using KeySwitch.Hooks;
 using KeySwitch.Tests.TestSupport;
 using Xunit;
 
@@ -258,4 +259,56 @@ public class ForceConvertTests
         Assert.True(back.Convert);
         Assert.Equal("hello", back.ConvertedText);
     }
+
+    [Theory]
+    [InlineData("ЬФП", "MAG")]
+    [InlineData("ьфп", "mag")]
+    public void ForceConvert_AfterContextReset_DoesNotConcatenatePreviousUnfinishedWord(string typed, string expected)
+    {
+        var engine = CreateEngine();
+
+        // Регрессия: пользователь набрал «графикой» без пробела/Enter, кликнул мышью
+        // в другое поле/кнопку, затем набрал «ьфп»/«ЬФП» и нажал двойной Shift.
+        Type(engine, "графикой", LayoutCatalog.RuRuId);
+        engine.Reset(forgetLastWord: true);
+        Type(engine, typed, LayoutCatalog.RuRuId);
+
+        var forced = engine.ForceConvert();
+
+        Assert.True(forced.HasPlan);
+        var plan = forced.Plan!;
+        Assert.Equal(typed, plan.OriginalText);
+        Assert.Equal(expected, plan.ReplacementText);
+        Assert.Equal(typed.Length, plan.DeleteCount);
+    }
+
+    [Fact]
+    public void ForceConvert_AfterContextResetWithoutNewTyping_ReturnsEmpty()
+    {
+        var engine = CreateEngine();
+
+        Type(engine, "графикой", LayoutCatalog.RuRuId);
+        engine.CompleteWord(' ', terminatorAlreadyTyped: true);
+        engine.Reset(forgetLastWord: true);
+
+        var forced = engine.ForceConvert();
+
+        Assert.False(forced.HasPlan);
+        Assert.Null(forced.Word);
+    }
+
+    [Theory]
+    [InlineData(0x0201u, true)]  // WM_LBUTTONDOWN
+    [InlineData(0x0204u, true)]  // WM_RBUTTONDOWN
+    [InlineData(0x0207u, true)]  // WM_MBUTTONDOWN
+    [InlineData(0x020Bu, true)]  // WM_XBUTTONDOWN
+    [InlineData(0x0200u, false)] // WM_MOUSEMOVE
+    [InlineData(0x0202u, false)] // WM_LBUTTONUP
+    [InlineData(0x0205u, false)] // WM_RBUTTONUP
+    [InlineData(0x0208u, false)] // WM_MBUTTONUP
+    [InlineData(0x020Au, false)] // WM_MOUSEWHEEL
+    [InlineData(0x020Cu, false)] // WM_XBUTTONUP
+    [InlineData(0x020Eu, false)] // WM_MOUSEHWHEEL
+    public void KeyboardHook_IsPointerResetMessage_MatchesOnlyButtonDown(uint message, bool expected)
+        => Assert.Equal(expected, KeyboardHook.IsPointerResetMessage(message));
 }

@@ -12,11 +12,16 @@ internal static class NativeMethods
 {
     // --- Хуки и сообщения ---
     internal const int WH_KEYBOARD_LL = 13;
+    internal const int WH_MOUSE_LL = 14;
 
     internal const uint WM_KEYDOWN = 0x0100;
     internal const uint WM_KEYUP = 0x0101;
     internal const uint WM_SYSKEYDOWN = 0x0104;
     internal const uint WM_SYSKEYUP = 0x0105;
+    internal const uint WM_LBUTTONDOWN = 0x0201;
+    internal const uint WM_RBUTTONDOWN = 0x0204;
+    internal const uint WM_MBUTTONDOWN = 0x0207;
+    internal const uint WM_XBUTTONDOWN = 0x020B;
     internal const uint WM_INPUTLANGCHANGEREQUEST = 0x0050;
     internal const uint WM_QUIT = 0x0012;
 
@@ -196,10 +201,15 @@ internal static class NativeMethods
 
     internal delegate IntPtr LowLevelKeyboardProc(int nCode, IntPtr wParam, IntPtr lParam);
 
+    internal delegate IntPtr LowLevelMouseProc(int nCode, IntPtr wParam, IntPtr lParam);
+
     // ---------------------------------------------------------------- user32
 
     [DllImport("user32.dll", SetLastError = true)]
     internal static extern IntPtr SetWindowsHookEx(int idHook, LowLevelKeyboardProc lpfn, IntPtr hMod, uint dwThreadId);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    internal static extern IntPtr SetWindowsHookEx(int idHook, LowLevelMouseProc lpfn, IntPtr hMod, uint dwThreadId);
 
     [DllImport("user32.dll", SetLastError = true)]
     internal static extern bool UnhookWindowsHookEx(IntPtr hhk);
@@ -227,6 +237,9 @@ internal static class NativeMethods
 
     [DllImport("user32.dll")]
     internal static extern short GetAsyncKeyState(int vKey);
+
+    [DllImport("user32.dll")]
+    internal static extern short GetKeyState(int vKey);
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     internal static extern int ToUnicodeEx(

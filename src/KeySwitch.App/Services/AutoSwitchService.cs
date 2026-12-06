@@ -22,7 +22,13 @@ internal enum KeyWorkKind
     PauseHotkey,
 
     /// <summary>Нажата горячая клавиша ручной конвертации.</summary>
-    ManualHotkey
+    ManualHotkey,
+
+    /// <summary>Клик мышью: каретка или поле ввода могли смениться.</summary>
+    PointerReset,
+
+    /// <summary>Сменилось активное окно (от ForegroundWatcher).</summary>
+    ForegroundChanged
 }
 
 /// <summary>
@@ -41,10 +47,18 @@ internal readonly record struct KeyWorkItem(
     bool CapsLock,
     bool IsKeyDown,
     bool Swallowed,
-    string? LayoutId = null)
+    string? LayoutId = null,
+    IntPtr WindowHandle = default)
 {
     public static KeyWorkItem Hotkey(KeyWorkKind kind) =>
         new(kind, 0, 0, null, false, false, false, false, false, true, false);
+
+    public static KeyWorkItem PointerReset() =>
+        new(KeyWorkKind.PointerReset, 0, 0, null, false, false, false, false, false, false, false);
+
+    public static KeyWorkItem ForegroundChanged(IntPtr windowHandle) =>
+        new(KeyWorkKind.ForegroundChanged, 0, 0, null, false, false, false, false, false, false, false,
+            WindowHandle: windowHandle);
 }
 
 /// <summary>
@@ -107,6 +121,8 @@ public sealed class AutoSwitchService : IDisposable
     private volatile Hotkey? _manualHotkey;
 
     private long _shiftDownAt;
+    private bool _leftShiftDown;
+    private bool _rightShiftDown;
     private bool _shiftHadOtherKey;
     private bool _keySinceShiftTap;
     private long _lastShiftTapAt = long.MinValue / 2;
@@ -114,6 +130,7 @@ public sealed class AutoSwitchService : IDisposable
     private int _singleShiftPending;
 
     private IntPtr _inputWindow;
+    private IntPtr _focusWindow;
     private bool _passwordLike;
     private volatile bool _started;
     private volatile bool _hasPendingWord;
@@ -184,6 +201,7 @@ public sealed class AutoSwitchService : IDisposable
             return;
 
         _hook.KeyEvent += OnKeyEvent;
+        _hook.MouseButtonDown += OnMouseButtonDown;
         try
         {
             _hook.Start();
@@ -193,6 +211,7 @@ public sealed class AutoSwitchService : IDisposable
         catch (Exception ex)
         {
             _hook.KeyEvent -= OnKeyEvent;
+            _hook.MouseButtonDown -= OnMouseButtonDown;
             _logger.Error("Не удалось запустить хук клавиатуры", ex);
             throw;
         }
@@ -206,6 +225,7 @@ public sealed class AutoSwitchService : IDisposable
             return;
 
         _hook.KeyEvent -= OnKeyEvent;
+        _hook.MouseButtonDown -= OnMouseButtonDown;
         _hook.Stop();
         _started = false;
         _logger.Info("Автопереключение остановлено.");
@@ -248,6 +268,19 @@ public sealed class AutoSwitchService : IDisposable
 
         _logger.Info(_settings.Enabled ? "Автопереключение включено." : "Автопереключение выключено.");
         StateChanged?.Invoke(this, EventArgs.Empty);
+    }
+
+    /// <summary>
+    /// Уведомление о смене активного окна от <see cref="ForegroundWatcher"/>:
+    /// сбрасывает буфер слова даже если пользователь ушёл в другое окно, ничего там не печатал
+    /// и вернулся обратно.
+    /// </summary>
+    public void OnForegroundChanged(IntPtr windowHandle)
+    {
+        if (!_started || _disposed || windowHandle == IntPtr.Zero)
+            return;
+
+        Enqueue(KeyWorkItem.ForegroundChanged(windowHandle));
     }
 
     /// <summary>Ручная конвертация выделения (или последнего слова) — для трея/горячей клавиши.</summary>
@@ -307,9 +340,9 @@ public sealed class AutoSwitchService : IDisposable
                     return;
                 }
 
-                // Enter и Tab перехватываем только когда в буфере есть слово: иначе они
-                // сработают в чужом окне раньше, чем мы успеем исправить предыдущее.
-                if (_hasPendingWord &&
+                // Enter и Tab перехватываем только когда в буфере есть слово и нет модификаторов:
+                // иначе Ctrl+Enter / Alt+Tab потерялись бы, а обычный Enter сработал бы раньше исправления.
+                if (_hasPendingWord && !e.Ctrl && !e.Alt && !e.Win &&
                     e.VirtualKey is KeyClassifier.VkReturn or KeyClassifier.VkTab)
                 {
                     e.Handled = true;
@@ -324,6 +357,17 @@ public sealed class AutoSwitchService : IDisposable
         {
             _logger.Error("Ошибка постановки нажатия в очередь", ex);
         }
+    }
+
+    private void OnMouseButtonDown(object? sender, EventArgs e)
+    {
+        if (!_started || _disposed)
+            return;
+
+        // Клик мышью мог отправить сообщение кнопкой, перенести каретку или сменить поле ввода:
+        // сразу снимаем флаг ожидания Enter/Tab и ставим сброс буфера в ту же очередь по порядку.
+        _hasPendingWord = false;
+        Enqueue(KeyWorkItem.PointerReset());
     }
 
     private void Enqueue(KeyWorkItem item)
@@ -367,16 +411,42 @@ public sealed class AutoSwitchService : IDisposable
 
     private void ProcessKey(KeyWorkItem item)
     {
+        if (item.Kind == KeyWorkKind.PointerReset)
+        {
+            _focusWindow = IntPtr.Zero;
+            ResetInputContext(forgetLastWord: true, resetHeldShift: false);
+            return;
+        }
+
+        if (item.Kind == KeyWorkKind.ForegroundChanged)
+        {
+            // Проверяем handle: асинхронное событие EVENT_SYSTEM_FOREGROUND может прийти чуть позже
+            // первого нажатия в новом окне — тогда _inputWindow уже равен item.WindowHandle.
+            if (item.WindowHandle != IntPtr.Zero && item.WindowHandle != _inputWindow)
+            {
+                _inputWindow = item.WindowHandle;
+                _focusWindow = IntPtr.Zero;
+                ResetInputContext(forgetLastWord: true, resetHeldShift: true);
+            }
+
+            return;
+        }
+
         if (item.IsKeyDown || item.VirtualKey is VkLShift or VkRShift)
         {
             var window = WindowInspector.GetForegroundHandle();
-            if (window != _inputWindow)
+            var focus = WindowInspector.GetFocusHandle(window);
+            if (window != _inputWindow ||
+                (_focusWindow != IntPtr.Zero && focus != IntPtr.Zero && focus != _focusWindow))
             {
+                bool windowChanged = window != _inputWindow;
                 _inputWindow = window;
-                ResetState(forgetLastWord: true);
-                _shiftDownAt = 0;
-                _lastShiftTapAt = long.MinValue / 2;
-                CancelSingleShiftSwitch();
+                _focusWindow = focus;
+                ResetInputContext(forgetLastWord: true, resetHeldShift: windowChanged);
+            }
+            else if (_focusWindow == IntPtr.Zero)
+            {
+                _focusWindow = focus;
             }
         }
 
@@ -416,8 +486,19 @@ public sealed class AutoSwitchService : IDisposable
 
         if (vk is VkLShift or VkRShift)
         {
-            _shiftDownAt = Environment.TickCount64;
-            _shiftHadOtherKey = e.Ctrl || e.Alt || e.Win;
+            bool wasDown = _leftShiftDown || _rightShiftDown;
+            if (vk == VkLShift)
+                _leftShiftDown = true;
+            else
+                _rightShiftDown = true;
+
+            // Автоповтор зажатого Shift не сбрасывает _shiftHadOtherKey: иначе удержание Shift
+            // при наборе заглавных букв после паузы выглядит как одиночный тап.
+            if (!wasDown)
+            {
+                _shiftDownAt = Environment.TickCount64;
+                _shiftHadOtherKey = e.Ctrl || e.Alt || e.Win;
+            }
             return;
         }
 
@@ -484,6 +565,14 @@ public sealed class AutoSwitchService : IDisposable
     private void OnKeyUpCore(KeyWorkItem e)
     {
         if (e.VirtualKey is not (VkLShift or VkRShift))
+            return;
+
+        if (e.VirtualKey == VkLShift)
+            _leftShiftDown = false;
+        else
+            _rightShiftDown = false;
+
+        if (_leftShiftDown || _rightShiftDown)
             return;
 
         bool tap = !_shiftHadOtherKey && Environment.TickCount64 - _shiftDownAt <= ShiftTapMaxMs;
@@ -911,6 +1000,22 @@ public sealed class AutoSwitchService : IDisposable
             return;
 
         SwitchLayoutNow(_singleShiftWindow);
+    }
+
+    private void ResetInputContext(bool forgetLastWord, bool resetHeldShift)
+    {
+        ResetState(forgetLastWord);
+        _shiftDownAt = 0;
+        _shiftHadOtherKey = true;
+        _keySinceShiftTap = true;
+        _lastShiftTapAt = long.MinValue / 2;
+        if (resetHeldShift)
+        {
+            _leftShiftDown = false;
+            _rightShiftDown = false;
+        }
+
+        CancelSingleShiftSwitch();
     }
 
     private void ResetState(bool forgetLastWord = false)
