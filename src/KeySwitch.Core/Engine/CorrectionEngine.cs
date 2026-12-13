@@ -171,13 +171,39 @@ public sealed class CorrectionEngine
     }
 
     /// <summary>Завершение слова (пробел, Enter, Tab или ручная конвертация).</summary>
-    public EngineResult CompleteWord(char? terminator, bool terminatorAlreadyTyped, bool automaticInput = true)
+    public EngineResult CompleteWord(char? terminator, bool terminatorAlreadyTyped, bool automaticInput = true,
+        string? layoutId = null)
     {
-        if (!automaticInput || (Buffer.IsEmpty && EndsLanguageContext(terminator)))
+        var replaceAmpersand = automaticInput && _settings.ReplaceAmpersandWithQuestion && terminator == '&';
+        var effectiveTerminator = replaceAmpersand ? '?' : terminator;
+
+        if (!automaticInput || (Buffer.IsEmpty && EndsLanguageContext(effectiveTerminator)))
             ClearLanguageContext();
 
         if (Buffer.IsEmpty)
         {
+            if (replaceAmpersand)
+            {
+                var activeLayout = layoutId ?? _lastWord?.LayoutId ?? LayoutCatalog.EnUsId;
+                var deleteCount = terminatorAlreadyTyped ? 1 : 0;
+                var ampersandPlan = new CorrectionPlan(
+                    CorrectionKind.PunctuationFix,
+                    "&",
+                    "?",
+                    deleteCount,
+                    null,
+                    activeLayout,
+                    activeLayout,
+                    1.0,
+                    "замена «&» на «?»");
+
+                ForgetLastWord();
+                ClearLanguageContext();
+                ClearRetype();
+                LastApplied = ampersandPlan;
+                return new EngineResult(null, ampersandPlan, ampersandPlan.Reason);
+            }
+
             if (terminator == ' ' && terminatorAlreadyTyped && _lastWord is not null)
                 _additionalSpaces++;
             else if (terminator.HasValue)
@@ -191,7 +217,7 @@ public sealed class CorrectionEngine
         var token = Buffer.ToToken();
         Buffer.Clear();
         _lastWord = token;
-        _lastTerminator = terminator;
+        _lastTerminator = effectiveTerminator;
         _lastTerminatorTyped = terminatorAlreadyTyped;
         _additionalSpaces = 0;
 
@@ -202,10 +228,30 @@ public sealed class CorrectionEngine
             if (TryLearnRetype(token))
                 reason = "запомнено ручное исправление раскладки";
             else
-                plan = BuildPlan(token, terminator, terminatorAlreadyTyped, manual: false, out reason);
+                plan = BuildPlan(token, effectiveTerminator, terminatorAlreadyTyped, manual: false, out reason,
+                    originalTerminator: replaceAmpersand ? terminator : null);
+
+            if (plan == null && replaceAmpersand)
+            {
+                var activeLayout = layoutId ?? token.LayoutId;
+                var deleteCount = terminatorAlreadyTyped ? 1 : 0;
+                plan = new CorrectionPlan(
+                    CorrectionKind.PunctuationFix,
+                    "&",
+                    "?",
+                    deleteCount,
+                    null,
+                    activeLayout,
+                    activeLayout,
+                    1.0,
+                    "замена «&» на «?»");
+                reason = plan.Reason;
+            }
 
             _languagesBeforeLastWord = _wordLanguages;
-            RememberWordLanguage(plan?.ReplacementText ?? token.Text, terminator);
+            RememberWordLanguage(
+                plan is { Kind: not CorrectionKind.PunctuationFix } ? plan.ReplacementText : token.Text,
+                effectiveTerminator);
         }
 
         ClearRetype();
@@ -319,6 +365,7 @@ public sealed class CorrectionEngine
             return false;
 
         var terminatorLength = applied.Terminator.HasValue ? 1 : 0;
+        var restoreTerminator = applied.OriginalTerminator ?? applied.Terminator;
         var restoreLayout = applied.SourceLayoutId;
         var currentLayout = applied.TargetLayoutId;
 
@@ -329,16 +376,24 @@ public sealed class CorrectionEngine
             applied.ReplacementText.Length + terminatorLength + _additionalSpaces,
             restoreLayout,
             currentLayout,
-            applied.Terminator)
+            restoreTerminator)
         {
             AdditionalSpaces = _additionalSpaces,
         };
 
-        _learning.RecordUndo(applied.OriginalText, applied.SourceLayoutId, applied.TargetLayoutId,
-            keepOriginal: confirmOriginal && applied.Kind == CorrectionKind.LayoutSwitch && applied.Terminator.HasValue);
+        if (applied.Kind == CorrectionKind.PunctuationFix && _lastWord != null && applied.OriginalText.Length == 1)
+            _lastTerminator = applied.OriginalText[0];
+        else if (applied.OriginalTerminator.HasValue)
+            _lastTerminator = applied.OriginalTerminator;
+
+        if (applied.Kind != CorrectionKind.PunctuationFix)
+        {
+            _learning.RecordUndo(applied.OriginalText, applied.SourceLayoutId, applied.TargetLayoutId,
+                keepOriginal: confirmOriginal && applied.Kind == CorrectionKind.LayoutSwitch && applied.Terminator.HasValue);
+        }
         ClearRetype();
         _wordLanguages = _languagesBeforeLastWord;
-        RememberWordLanguage(applied.OriginalText, applied.Terminator);
+        RememberWordLanguage(applied.OriginalText, restoreTerminator);
         LastApplied = null;
         return true;
     }
@@ -379,7 +434,7 @@ public sealed class CorrectionEngine
     }
 
     private CorrectionPlan? BuildPlan(WordToken token, char? terminator, bool terminatorAlreadyTyped, bool manual,
-        out string reason)
+        out string reason, char? originalTerminator = null)
     {
         reason = "нет пары раскладок";
         var source = LayoutCatalog.TryGet(token.LayoutId);
@@ -434,7 +489,10 @@ public sealed class CorrectionEngine
 
             reason = "подтверждённое ручное исправление";
             return new CorrectionPlan(CorrectionKind.LayoutSwitch, text, learned, deleteCount, terminator,
-                source.Id, target.Id, 1.0, reason);
+                source.Id, target.Id, 1.0, reason)
+            {
+                OriginalTerminator = originalTerminator,
+            };
         }
 
         var contextLanguage = _wordLanguages.Latest == _wordLanguages.Previous ? _wordLanguages.Latest : null;
@@ -464,7 +522,10 @@ public sealed class CorrectionEngine
                 source.Id,
                 target.Id,
                 detection.Confidence,
-                reason);
+                reason)
+            {
+                OriginalTerminator = originalTerminator,
+            };
 
             _learning.RecordAccepted(text.ToLowerInvariant(), source.Id, target.Id);
             return plan;
@@ -492,7 +553,10 @@ public sealed class CorrectionEngine
             source.Id,
             source.Id,
             1.0,
-            $"постобработка {processorId}");
+            $"постобработка {processorId}")
+        {
+            OriginalTerminator = originalTerminator,
+        };
     }
 
     private bool TryLearnRetype(WordToken replacement)

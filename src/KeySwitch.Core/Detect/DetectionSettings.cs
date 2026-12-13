@@ -39,5 +39,8 @@ public sealed class DetectionSettings
     /// <summary>Учитывать частоты, если завершённое слово есть в словарях обеих раскладок.</summary>
     public bool UseFrequencyWeighting { get; set; } = true;
 
+    /// <summary>Заменять символ «&amp;» на «?» при наборе (Shift+7 в EN вместо RU).</summary>
+    public bool ReplaceAmpersandWithQuestion { get; set; } = true;
+
     public DetectionSettings Clone() => (DetectionSettings)MemberwiseClone();
 }

@@ -680,18 +680,24 @@ public sealed class AutoSwitchService : IDisposable
     {
         char? terminator = e.Character ?? DefaultTerminator(e.VirtualKey);
         bool swallowed = e.Swallowed;
+        bool isPassword = _passwordLike || _tracker.IsPasswordField(_settings.PasswordProtectionEnabled);
+        string layoutId = e.LayoutId ?? ResolveLayoutId(info);
 
         // Enter/Tab перехватываем: иначе они сработают в чужом окне до того, как мы исправим слово.
         // Терминатор известен всегда: если клавишу проглотили — её напечатает executor, если она уже
         // дошла до окна — движок добавил её к DeleteCount и вернёт вместе с исправленным словом.
-        var result = _engine.CompleteWord(terminator, terminatorAlreadyTyped: !swallowed, automaticInput: auto);
+        var result = _engine.CompleteWord(
+            terminator,
+            terminatorAlreadyTyped: !swallowed,
+            automaticInput: auto && !isPassword,
+            layoutId: layoutId);
 
         _passwordLike = false;
         _hasPendingWord = false;
 
         LogWordDecision(info, result, auto);
 
-        if (result.Plan is not { } plan || !auto)
+        if (result.Plan is not { } plan || !auto || isPassword)
         {
             // Нажатие перехвачено, но исправлять нечего — возвращаем Enter/Tab в окно,
             // иначе он потеряется.
@@ -908,6 +914,7 @@ public sealed class AutoSwitchService : IDisposable
         detection.EarlySwitchEnabled = _settings.EarlySwitchEnabled;
         detection.EarlySwitchMinLength = _settings.EarlySwitchMinLength;
         detection.EarlySwitchThreshold = _settings.EarlySwitchThreshold;
+        detection.ReplaceAmpersandWithQuestion = _settings.ReplaceAmpersandWithQuestion;
     }
 
     private ExceptionMode ResolveMode(ForegroundWindowInfo info)

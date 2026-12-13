@@ -16,7 +16,10 @@ public enum CorrectionKind
     YoFix,
 
     /// <summary>Ручная конвертация выделенного текста.</summary>
-    Selection
+    Selection,
+
+    /// <summary>Замена знака препинания (например, «&amp;» → «?»).</summary>
+    PunctuationFix
 }
 
 /// <summary>
@@ -36,6 +39,9 @@ public sealed record CorrectionPlan(
 {
     /// <summary>Пробелы после завершающего символа, которые нужно восстановить.</summary>
     public int AdditionalSpaces { get; init; }
+
+    /// <summary>Исходный завершающий символ до замены (если терминатор был заменён, например «&amp;» → «?»).</summary>
+    public char? OriginalTerminator { get; init; }
 
     /// <summary>Строка, которая будет напечатана после удаления <see cref="DeleteCount"/> символов.</summary>
     public string TextToType => (Terminator is { } t ? ReplacementText + t : ReplacementText) + new string(' ', AdditionalSpaces);

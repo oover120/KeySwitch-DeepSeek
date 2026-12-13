@@ -14,6 +14,9 @@ public sealed class AppSettings
     /// <summary>Автоматически исправлять раскладку (иначе только вручную).</summary>
     public bool AutoSwitch { get; set; } = true;
 
+    /// <summary>Заменять символ «&amp;» на «?» (Shift+7 в английской раскладке вместо русской).</summary>
+    public bool ReplaceAmpersandWithQuestion { get; set; } = true;
+
     // ── Раннее переключение ─────────────────────────────────────────────────
     public bool EarlySwitchEnabled { get; set; } = false;
 

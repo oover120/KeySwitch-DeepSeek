@@ -34,6 +34,15 @@
                                       IsChecked="{Binding AutoSwitch, Mode=TwoWay}"
                                       IsEnabled="{Binding Enabled}" />
                     </controls:SettingRow>
+
+                    <Border Style="{DynamicResource DividerStyle}" />
+
+                    <controls:SettingRow Header="{Binding [general.ampersandQuestion.header], Source={x:Static loc:Loc.Instance}}"
+                                         Description="{Binding [general.ampersandQuestion.description], Source={x:Static loc:Loc.Instance}}">
+                        <ToggleButton Style="{DynamicResource ToggleSwitchStyle}"
+                                      IsChecked="{Binding ReplaceAmpersandWithQuestion, Mode=TwoWay}"
+                                      IsEnabled="{Binding Enabled}" />
+                    </controls:SettingRow>
                 </StackPanel>
             </Border>
 

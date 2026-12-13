@@ -33,6 +33,7 @@ public sealed class SettingsViewModel : ViewModelBase
 
     private bool _enabled;
     private bool _autoSwitch;
+    private bool _replaceAmpersandWithQuestion;
     private bool _earlySwitchEnabled;
     private int _earlySwitchMinLength;
     private bool _singleShiftSwitch;
@@ -195,6 +196,12 @@ public sealed class SettingsViewModel : ViewModelBase
     {
         get => _autoSwitch;
         set => SetProperty(ref _autoSwitch, value);
+    }
+
+    public bool ReplaceAmpersandWithQuestion
+    {
+        get => _replaceAmpersandWithQuestion;
+        set => SetProperty(ref _replaceAmpersandWithQuestion, value);
     }
 
     public bool EarlySwitchEnabled
@@ -424,6 +431,7 @@ public sealed class SettingsViewModel : ViewModelBase
     {
         Enabled = _settings.Enabled;
         AutoSwitch = _settings.AutoSwitch;
+        ReplaceAmpersandWithQuestion = _settings.ReplaceAmpersandWithQuestion;
         EarlySwitchEnabled = _settings.EarlySwitchEnabled;
         EarlySwitchMinLength = _settings.EarlySwitchMinLength;
         SingleShiftSwitch = _settings.SingleShiftSwitch;
@@ -571,6 +579,7 @@ public sealed class SettingsViewModel : ViewModelBase
     {
         _settings.Enabled = Enabled;
         _settings.AutoSwitch = AutoSwitch;
+        _settings.ReplaceAmpersandWithQuestion = ReplaceAmpersandWithQuestion;
         _settings.EarlySwitchEnabled = EarlySwitchEnabled;
         _settings.EarlySwitchMinLength = Math.Clamp(EarlySwitchMinLength, 2, 20);
         _settings.SingleShiftSwitch = SingleShiftSwitch;

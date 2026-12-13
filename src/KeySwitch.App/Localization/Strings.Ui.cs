@@ -36,6 +36,9 @@ internal static class UiStrings
         ["general.autoswitch.header"] = "Автоматически исправлять раскладку",
         ["general.autoswitch.description"] =
             "Следить за последним словом и менять раскладку, когда оно набрано не в той.",
+        ["general.ampersandQuestion.header"] = "Заменять «&» на «?»",
+        ["general.ampersandQuestion.description"] =
+            "При нажатии «&» (Shift+7 в английской раскладке) заменять его на вопросительный знак «?». Двойной Shift вернёт «&».",
         ["general.section.early"] = "Раннее срабатывание",
         ["general.early.header"] = "Исправлять до пробела",
         ["general.early.description"] =
@@ -275,6 +278,9 @@ internal static class UiStrings
         ["general.autoswitch.header"] = "Fix the layout automatically",
         ["general.autoswitch.description"] =
             "Watch the last word and switch the layout when it was typed in the wrong one.",
+        ["general.ampersandQuestion.header"] = "Replace “&” with “?”",
+        ["general.ampersandQuestion.description"] =
+            "Replace “&” (Shift+7 in English layout) with “?”. Press Shift twice to undo back to “&”.",
         ["general.section.early"] = "Early switching",
         ["general.early.header"] = "Fix before Space",
         ["general.early.description"] =

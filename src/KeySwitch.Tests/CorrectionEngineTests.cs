@@ -614,4 +614,116 @@ public class CorrectionEngineTests
         Assert.Equal(LayoutCatalog.EnUsId, engine.Buffer.LayoutId);
         Assert.Equal("ghbd", engine.Buffer.Text);
     }
+
+    [Fact]
+    public void Ampersand_WithEmptyBuffer_ReplacesWithQuestionMark_AndCanUndo()
+    {
+        var learning = new FakeLearningStore();
+        var engine = CreateEngine(learning: learning);
+
+        var result = engine.CompleteWord('&', terminatorAlreadyTyped: true, automaticInput: true, layoutId: LayoutCatalog.EnUsId);
+
+        var plan = Assert.IsType<CorrectionPlan>(result.Plan);
+        Assert.Equal(CorrectionKind.PunctuationFix, plan.Kind);
+        Assert.Equal("&", plan.OriginalText);
+        Assert.Equal("?", plan.ReplacementText);
+        Assert.Equal(1, plan.DeleteCount);
+        Assert.Null(plan.Terminator);
+        Assert.Equal("?", plan.TextToType);
+        Assert.Equal(LayoutCatalog.EnUsId, plan.SourceLayoutId);
+        Assert.Equal(LayoutCatalog.EnUsId, plan.TargetLayoutId);
+
+        Assert.True(engine.TryUndo(out var undo, confirmOriginal: true));
+        Assert.NotNull(undo);
+        Assert.Equal(1, undo!.DeleteCount);
+        Assert.Equal("&", undo.TextToType);
+        Assert.Empty(learning.UndoCounts);
+    }
+
+    [Fact]
+    public void Ampersand_AfterWrongLayoutWord_SwitchesWordAndReplacesTerminator_AndUndoRestoresAmpersand()
+    {
+        var engine = CreateEngine();
+        Type(engine, "ghbdtn", LayoutCatalog.EnUsId);
+
+        var plan = Assert.IsType<CorrectionPlan>(
+            engine.CompleteWord('&', terminatorAlreadyTyped: true, automaticInput: true, layoutId: LayoutCatalog.EnUsId).Plan);
+
+        Assert.Equal(CorrectionKind.LayoutSwitch, plan.Kind);
+        Assert.Equal("привет", plan.ReplacementText);
+        Assert.Equal('?', plan.Terminator);
+        Assert.Equal('&', plan.OriginalTerminator);
+        Assert.Equal(7, plan.DeleteCount);
+        Assert.Equal("привет?", plan.TextToType);
+        Assert.Equal(LayoutCatalog.RuRuId, plan.TargetLayoutId);
+
+        Assert.True(engine.TryUndo(out var undo));
+        Assert.NotNull(undo);
+        Assert.Equal(7, undo!.DeleteCount);
+        Assert.Equal("ghbdtn&", undo.TextToType);
+        Assert.Equal(LayoutCatalog.EnUsId, undo.RestoreLayoutId);
+    }
+
+    [Fact]
+    public void Ampersand_AfterValidWord_ReplacesOnlyAmpersand()
+    {
+        var learning = new FakeLearningStore();
+        var engine = CreateEngine(learning: learning);
+        Type(engine, "привет", LayoutCatalog.RuRuId);
+
+        var plan = Assert.IsType<CorrectionPlan>(
+            engine.CompleteWord('&', terminatorAlreadyTyped: true, automaticInput: true, layoutId: LayoutCatalog.EnUsId).Plan);
+
+        Assert.Equal(CorrectionKind.PunctuationFix, plan.Kind);
+        Assert.Equal(1, plan.DeleteCount);
+        Assert.Equal("?", plan.TextToType);
+        Assert.Equal(LayoutCatalog.EnUsId, plan.SourceLayoutId);
+        Assert.Equal(LayoutCatalog.EnUsId, plan.TargetLayoutId);
+
+        Assert.True(engine.TryUndo(out var undo, confirmOriginal: true));
+        Assert.Equal(1, undo!.DeleteCount);
+        Assert.Equal("&", undo.TextToType);
+        Assert.Empty(learning.UndoCounts);
+    }
+
+    [Fact]
+    public void Ampersand_AfterPostProcessedWord_AppliesBothAndRestoresAmpersandOnUndo()
+    {
+        var engine = CreateEngine(postProcessors: new PostProcessorPipeline(new IPostProcessor[] { new CapsFixer() }));
+        Type(engine, "ПРивет", LayoutCatalog.RuRuId);
+
+        var plan = Assert.IsType<CorrectionPlan>(
+            engine.CompleteWord('&', terminatorAlreadyTyped: true, automaticInput: true, layoutId: LayoutCatalog.EnUsId).Plan);
+
+        Assert.Equal(CorrectionKind.CapsFix, plan.Kind);
+        Assert.Equal(7, plan.DeleteCount);
+        Assert.Equal("Привет?", plan.TextToType);
+
+        Assert.True(engine.TryUndo(out var undo));
+        Assert.Equal(7, undo!.DeleteCount);
+        Assert.Equal("ПРивет&", undo.TextToType);
+    }
+
+    [Fact]
+    public void Ampersand_WhenDisabled_DoesNotReplace()
+    {
+        var settings = TestEnvironment.DefaultSettings();
+        settings.ReplaceAmpersandWithQuestion = false;
+        var engine = CreateEngine(settings: settings);
+
+        Assert.False(engine.CompleteWord('&', terminatorAlreadyTyped: true, automaticInput: true, layoutId: LayoutCatalog.EnUsId).HasPlan);
+
+        Type(engine, "ghbdtn", LayoutCatalog.EnUsId);
+        var plan = Assert.IsType<CorrectionPlan>(
+            engine.CompleteWord('&', terminatorAlreadyTyped: true, automaticInput: true, layoutId: LayoutCatalog.EnUsId).Plan);
+        Assert.Equal("привет&", plan.TextToType);
+    }
+
+    [Fact]
+    public void Ampersand_WhenAutomaticInputDisabled_DoesNotReplace()
+    {
+        var engine = CreateEngine();
+
+        Assert.False(engine.CompleteWord('&', terminatorAlreadyTyped: true, automaticInput: false, layoutId: LayoutCatalog.EnUsId).HasPlan);
+    }
 }
