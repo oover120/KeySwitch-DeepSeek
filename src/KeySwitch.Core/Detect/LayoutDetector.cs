@@ -207,6 +207,21 @@ public sealed class LayoutDetector
             : null;
     }
 
+    internal bool IsKnownWord(string text, string language)
+    {
+        var (word, _) = WordText.SplitTrailingPunctuation(text);
+        if (word.Length == 1)
+        {
+            var ch = word[0];
+            var isExpectedScript = string.Equals(language, "ru", StringComparison.OrdinalIgnoreCase)
+                ? WordText.IsCyrillicLetter(ch)
+                : string.Equals(language, "en", StringComparison.OrdinalIgnoreCase) && WordText.IsLatinLetter(ch);
+            return isExpectedScript && IsOneLetterWord(language, char.ToLowerInvariant(ch));
+        }
+
+        return string.Equals(GetKnownLanguage(text), language, StringComparison.OrdinalIgnoreCase);
+    }
+
     private static bool HasStrongNgramCoverage(string original, string candidateText,
         LayoutTable source, LanguageScorer sourceScorer, LanguageScorer targetScorer)
     {

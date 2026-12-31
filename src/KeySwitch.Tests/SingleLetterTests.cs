@@ -191,4 +191,29 @@ public class SingleLetterTests
         Assert.False(result.Convert);
         Assert.Equal("одиночная буква в контексте исходного языка", result.Reason);
     }
+
+    [Fact]
+    public void OpposingLearningRules_ForBAndI_StillConvertsBToI_AndKeepsRussianI()
+    {
+        var settings = TestEnvironment.DefaultSettings();
+        var learning = new FakeLearningStore();
+        learning.RecordManualCorrection("b", "и", LayoutCatalog.EnUsId, LayoutCatalog.RuRuId);
+        learning.RecordManualCorrection("и", "b", LayoutCatalog.RuRuId, LayoutCatalog.EnUsId);
+        var engine = new CorrectionEngine(
+            TestEnvironment.CreateDetector(settings),
+            settings,
+            learning,
+            new FakeExceptionPolicy(),
+            new PostProcessorPipeline(Array.Empty<IPostProcessor>()));
+
+        engine.AppendChar(new KeyStroke(0x42, false, false), 'b', LayoutCatalog.EnUsId);
+        var fromEn = engine.CompleteWord(' ', terminatorAlreadyTyped: true);
+        Assert.True(fromEn.HasPlan);
+        Assert.Equal("и", fromEn.Plan!.ReplacementText);
+        Assert.Equal(LayoutCatalog.RuRuId, fromEn.Plan.TargetLayoutId);
+
+        engine.AppendChar(new KeyStroke(0x42, false, false), 'и', LayoutCatalog.RuRuId);
+        var fromRu = engine.CompleteWord(' ', terminatorAlreadyTyped: true);
+        Assert.False(fromRu.HasPlan);
+    }
 }

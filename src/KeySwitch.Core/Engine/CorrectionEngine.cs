@@ -480,8 +480,8 @@ public sealed class CorrectionEngine
         {
             if (_learning.TryGetManualCorrection(learned, target.Id, source.Id, out var reverse) &&
                 string.Equals(reverse, text, StringComparison.OrdinalIgnoreCase) &&
-                (_detector.GetKnownLanguage(learned.ToLowerInvariant()) != target.Language ||
-                 _detector.GetKnownLanguage(text.ToLowerInvariant()) == source.Language))
+                (!_detector.IsKnownWord(learned.ToLowerInvariant(), target.Language) ||
+                 _detector.IsKnownWord(text.ToLowerInvariant(), source.Language)))
             {
                 reason = "встречные правила обучения, исходное слово оставлено";
                 return null;
