@@ -39,6 +39,9 @@ internal static class UiStrings
         ["general.ampersandQuestion.header"] = "Заменять «&» на «?»",
         ["general.ampersandQuestion.description"] =
             "При нажатии «&» (Shift+7 в английской раскладке) заменять его на вопросительный знак «?». Двойной Shift вернёт «&».",
+        ["general.alwaysBToI.header"] = "Всегда заменять «b» на «и»",
+        ["general.alwaysBToI.description"] =
+            "Превращать одиночную латинскую «b» в русский союз «и» даже после английских слов (например, при перечислении названий). Двойной Shift вернёт «b».",
         ["general.section.early"] = "Раннее срабатывание",
         ["general.early.header"] = "Исправлять до пробела",
         ["general.early.description"] =
@@ -281,6 +284,9 @@ internal static class UiStrings
         ["general.ampersandQuestion.header"] = "Replace “&” with “?”",
         ["general.ampersandQuestion.description"] =
             "Replace “&” (Shift+7 in English layout) with “?”. Press Shift twice to undo back to “&”.",
+        ["general.alwaysBToI.header"] = "Always replace “b” with “и”",
+        ["general.alwaysBToI.description"] =
+            "Convert standalone Latin “b” to Russian “и” even after English words (e.g. when listing English names). Press Shift twice to undo back to “b”.",
         ["general.section.early"] = "Early switching",
         ["general.early.header"] = "Fix before Space",
         ["general.early.description"] =

@@ -299,10 +299,15 @@ public sealed class LayoutDetector
         if (text.Length != 1 || !char.IsLetter(text[0]))
             return DetectionResult.Keep(text, source.Id, "слово слишком короткое");
 
-        if (string.Equals(contextLanguage, source.Language, StringComparison.OrdinalIgnoreCase))
+        var letter = char.ToLowerInvariant(text[0]);
+        var alwaysConvertB = _settings.AlwaysConvertBToI &&
+            letter == 'b' &&
+            string.Equals(source.Language, "en", StringComparison.OrdinalIgnoreCase) &&
+            string.Equals(target.Language, "ru", StringComparison.OrdinalIgnoreCase);
+
+        if (!alwaysConvertB && string.Equals(contextLanguage, source.Language, StringComparison.OrdinalIgnoreCase))
             return DetectionResult.Keep(text, source.Id, "одиночная буква в контексте исходного языка");
 
-        var letter = char.ToLowerInvariant(text[0]);
         if (IsOneLetterWord(source.Language, letter))
             return DetectionResult.Keep(text, source.Id, "однобуквенное слово исходного языка");
 

@@ -75,6 +75,7 @@ public sealed class AppHost : IDisposable
             ConfidenceThreshold = _settings.ConfidenceThreshold,
             NoDictionaryThresholdMultiplier = _settings.NoDictionaryThresholdMultiplier,
             ReplaceAmpersandWithQuestion = _settings.ReplaceAmpersandWithQuestion,
+            AlwaysConvertBToI = _settings.AlwaysConvertBToI,
         };
 
         _detector = new LayoutDetector(_languageProvider, pairs, detectionSettings);

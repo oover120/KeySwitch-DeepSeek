@@ -43,6 +43,15 @@
                                       IsChecked="{Binding ReplaceAmpersandWithQuestion, Mode=TwoWay}"
                                       IsEnabled="{Binding Enabled}" />
                     </controls:SettingRow>
+
+                    <Border Style="{DynamicResource DividerStyle}" />
+
+                    <controls:SettingRow Header="{Binding [general.alwaysBToI.header], Source={x:Static loc:Loc.Instance}}"
+                                         Description="{Binding [general.alwaysBToI.description], Source={x:Static loc:Loc.Instance}}">
+                        <ToggleButton Style="{DynamicResource ToggleSwitchStyle}"
+                                      IsChecked="{Binding AlwaysConvertBToI, Mode=TwoWay}"
+                                      IsEnabled="{Binding Enabled}" />
+                    </controls:SettingRow>
                 </StackPanel>
             </Border>
 

@@ -915,6 +915,7 @@ public sealed class AutoSwitchService : IDisposable
         detection.EarlySwitchMinLength = _settings.EarlySwitchMinLength;
         detection.EarlySwitchThreshold = _settings.EarlySwitchThreshold;
         detection.ReplaceAmpersandWithQuestion = _settings.ReplaceAmpersandWithQuestion;
+        detection.AlwaysConvertBToI = _settings.AlwaysConvertBToI;
     }
 
     private ExceptionMode ResolveMode(ForegroundWindowInfo info)

@@ -17,6 +17,9 @@ public sealed class AppSettings
     /// <summary>Заменять символ «&amp;» на «?» (Shift+7 в английской раскладке вместо русской).</summary>
     public bool ReplaceAmpersandWithQuestion { get; set; } = true;
 
+    /// <summary>Всегда заменять одиночную латинскую «b» на «и», даже после английских слов.</summary>
+    public bool AlwaysConvertBToI { get; set; } = true;
+
     // ── Раннее переключение ─────────────────────────────────────────────────
     public bool EarlySwitchEnabled { get; set; } = false;
 

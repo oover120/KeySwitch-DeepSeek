@@ -42,5 +42,8 @@ public sealed class DetectionSettings
     /// <summary>Заменять символ «&amp;» на «?» при наборе (Shift+7 в EN вместо RU).</summary>
     public bool ReplaceAmpersandWithQuestion { get; set; } = true;
 
+    /// <summary>Всегда заменять одиночную латинскую «b» на «и», даже после английских слов.</summary>
+    public bool AlwaysConvertBToI { get; set; } = true;
+
     public DetectionSettings Clone() => (DetectionSettings)MemberwiseClone();
 }

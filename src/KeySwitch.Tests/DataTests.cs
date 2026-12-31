@@ -666,6 +666,13 @@ public class DataTests
         CompleteInput(engine, "option", LayoutCatalog.EnUsId);
         Assert.Null(CompleteInput(engine, "z", LayoutCatalog.EnUsId).Plan);
 
+        // Но одиночная «b» после английских слов всё равно превращается в «и» (перечисление названий).
+        CompleteInput(engine, "Apple", LayoutCatalog.EnUsId);
+        CompleteInput(engine, "Music", LayoutCatalog.EnUsId);
+        var bAfterEnglish = Assert.IsType<CorrectionPlan>(CompleteInput(engine, "b", LayoutCatalog.EnUsId).Plan);
+        Assert.Equal("и", bAfterEnglish.ReplacementText);
+        Assert.Equal(LayoutCatalog.RuRuId, bAfterEnglish.TargetLayoutId);
+
         // И редкие английские слова вроде «ye»/«tot» в английском контексте тоже сохраняются.
         CompleteInput(engine, "very", LayoutCatalog.EnUsId);
         CompleteInput(engine, "old", LayoutCatalog.EnUsId);

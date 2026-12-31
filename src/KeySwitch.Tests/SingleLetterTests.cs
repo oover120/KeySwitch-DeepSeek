@@ -157,4 +157,38 @@ public class SingleLetterTests
         Assert.Equal("и", result.Plan!.ReplacementText);
         Assert.Equal(2, result.Plan.DeleteCount);
     }
+
+    [Theory]
+    [InlineData("b", "и")]
+    [InlineData("B", "И")]
+    public void LatinB_InEnglishContext_ConvertsToRussianI_ByDefault(string typed, string expected)
+    {
+        var result = Detector.Decide(typed, TestEnvironment.En, TestEnvironment.Ru, early: false, contextLanguage: "en");
+
+        Assert.True(result.Convert, $"«{typed}» не сконвертировалась в английском контексте: {result.Reason}");
+        Assert.Equal(expected, result.ConvertedText);
+        Assert.Equal(LayoutCatalog.RuRuId, result.TargetLayoutId);
+    }
+
+    [Fact]
+    public void LatinB_InEnglishContext_IsKeptWhenAlwaysConvertBToIDisabled()
+    {
+        var settings = TestEnvironment.DefaultSettings();
+        settings.AlwaysConvertBToI = false;
+        var detector = TestEnvironment.CreateDetector(settings);
+
+        var result = detector.Decide("b", TestEnvironment.En, TestEnvironment.Ru, early: false, contextLanguage: "en");
+
+        Assert.False(result.Convert);
+        Assert.Equal("одиночная буква в контексте исходного языка", result.Reason);
+    }
+
+    [Fact]
+    public void OtherSingleLetters_InEnglishContext_AreStillKept()
+    {
+        var result = Detector.Decide("z", TestEnvironment.En, TestEnvironment.Ru, early: false, contextLanguage: "en");
+
+        Assert.False(result.Convert);
+        Assert.Equal("одиночная буква в контексте исходного языка", result.Reason);
+    }
 }
